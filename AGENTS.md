@@ -33,7 +33,14 @@ sum it up.
 4. **Take pieces** (first version): `bagcheck take` plans the copy of skills, commands, subagents and rules
    (`src/take/`), with a fingerprint that `--apply` must repeat; `/bagcheck:take` shows the plan and applies it
    after a yes. Files are created with `wx`, never overwritten, rolled back on failure, and recorded in
-   `bagcheck/taken.json`. Hooks and MCP servers are not taken yet. Nothing under the target `.claude` may be a link; the check runs before each write, but Node has no
+   `bagcheck/taken.json`. MCP servers (`mcp:<name>`, `src/take/mcp.ts`) are added to the project's `.mcp.json`
+   only: existing entries are never changed, the file must still hash as planned, a `.bak` copy is kept, and it
+   is put back (only if it still holds what bagcheck wrote) if a later step fails. Env values must be exactly
+   `${VAR}` and headers `${VAR}` with an optional auth scheme; credential options with literal values, key-like
+   text and URLs with a password or query are refused (a heuristic, so the plan shows the whole entry and says
+   where each variable goes); servers that run files from their plugin are refused. For `--to user` the plan prints `claude mcp add-json --scope user` for the user
+   to run: bagcheck never writes `~/.claude.json`. The take plan shows server args (the user approves them), unlike
+   reports (rule 3). Hooks are not taken yet. Nothing under the target `.claude` may be a link; the check runs before each write, but Node has no
    `openat`, so a second local process swapping a folder between check and write is an accepted gap.
 5. **Plan and review** (first version): `bagcheck review` reads the user's own setup (`src/review/`) and says
    where each piece belongs: the base (`~/.claude`) when every project uses it, a profile (the projects of its
@@ -50,6 +57,8 @@ sum it up.
 
 1. **Read only.** Never install, start a server, run a hook or an install script. Writing to the user's config
    happens only in phase 4 (`take --apply`), through Claude, after showing the exact change and getting a yes.
+   Besides new files, it may add entries to a project's `.mcp.json` (keeping a backup, never changing an
+   existing entry); it never writes `~/.claude.json`.
 2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
    becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
    symlinks outside the inspected folder and files over 1 MB.

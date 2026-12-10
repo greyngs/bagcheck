@@ -94,18 +94,34 @@ async function readHooks(reader: Reader, root: string, manifest: PluginManifest 
   return found;
 }
 
+/** The JSON of a server config file and of the files or inline value its manifest field names. */
+async function serverSources(reader: Reader, root: string, file: string, field: unknown): Promise<Array<{ raw: unknown; source: string }>> {
+  const files = await unique(reader, [within(root, file), ...pathsOf(field).map((p) => within(root, p))]);
+  const sources: Array<{ raw: unknown; source: string }> = [];
+  for (const f of files) {
+    const raw = await readJson(reader, f);
+    if (raw !== undefined) sources.push({ raw, source: f });
+  }
+  const inline = inlineOf(field);
+  if (inline !== null) sources.push({ raw: inline, source: within(root, PLUGIN_MANIFEST) });
+  return sources;
+}
+
+/** Each MCP server a plugin declares, as written (untrusted, unvalidated), with the file it came from. */
+export async function rawMcpServers(reader: Reader, root: string): Promise<Array<{ name: string; raw: unknown; source: string }>> {
+  const manifest = await readManifest(reader, root);
+  const found: Array<{ name: string; raw: unknown; source: string }> = [];
+  for (const { raw, source } of await serverSources(reader, root, '.mcp.json', manifest?.mcpServers)) {
+    // Same shapes as parseMcpServers: `{ mcpServers: { … } }` or the map itself.
+    const map = !isRecord(raw) ? null : Object.hasOwn(raw, 'mcpServers') ? raw['mcpServers'] : raw;
+    if (!isRecord(map)) continue;
+    for (const [name, server] of Object.entries(map)) found.push({ name, raw: server, source });
+  }
+  return found;
+}
+
 async function readServers(reader: Reader, root: string, manifest: PluginManifest | null): Promise<{ mcp: ServerSummary[]; lsp: ServerSummary[] }> {
-  const sourcesOf = async (file: string, field: unknown): Promise<Array<{ raw: unknown; source: string }>> => {
-    const files = await unique(reader, [within(root, file), ...pathsOf(field).map((p) => within(root, p))]);
-    const sources: Array<{ raw: unknown; source: string }> = [];
-    for (const f of files) {
-      const raw = await readJson(reader, f);
-      if (raw !== undefined) sources.push({ raw, source: f });
-    }
-    const inline = inlineOf(field);
-    if (inline !== null) sources.push({ raw: inline, source: within(root, PLUGIN_MANIFEST) });
-    return sources;
-  };
+  const sourcesOf = (file: string, field: unknown) => serverSources(reader, root, file, field);
   const mcp: ServerSummary[] = [];
   for (const { raw, source } of await sourcesOf('.mcp.json', manifest?.mcpServers)) {
     mcp.push(...summarizeMcp(report(reader, parseMcpServers(raw), source, 'MCP servers'), source));

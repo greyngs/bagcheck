@@ -1,5 +1,7 @@
-export type TakeKind = 'skill' | 'command' | 'agent' | 'rule';
-export const TAKE_KINDS: readonly TakeKind[] = ['skill', 'command', 'agent', 'rule'];
+/** Pieces copied as files. */
+export type FileKind = 'skill' | 'command' | 'agent' | 'rule';
+export type TakeKind = FileKind | 'mcp';
+export const TAKE_KINDS: readonly TakeKind[] = ['skill', 'command', 'agent', 'rule', 'mcp'];
 
 /** A piece asked for on the command line: `[plugin/]kind:name`. */
 export interface PieceSpec {
@@ -47,6 +49,34 @@ export interface PlannedPiece {
    * modes, MCP servers, shell commands run when it loads. Outside a plugin these are honoured.
    */
   powers: string[];
+  /** For an MCP server: the entry added to a config file, or the command the user runs for the user scope. */
+  server?: PlannedServer;
+}
+
+/** One MCP server entry, exactly as it would be written. */
+export interface PlannedServer {
+  name: string;
+  /** The entry: only type, command, args, url, env and headers; env and header values are `${VAR}` references. */
+  config: Record<string, unknown>;
+  /** The config file it is added to (`<project>/.mcp.json`), or null when the user adds it with `command`. */
+  file: string | null;
+  /** For the user scope: `claude mcp add-json` with the entry, quoted for a POSIX shell. bagcheck never runs it. */
+  command: string | null;
+}
+
+/** An existing JSON config file that gains entries; nothing in it is changed or removed. */
+export interface ConfigEdit {
+  file: string;
+  /** sha256 of the file as read when planning, or null when it does not exist yet; apply stops if it changed. */
+  before: string | null;
+  /** sha256 of the file as it would be written. */
+  after: string;
+  /** A copy of the old file, made before it is replaced; null when the file is new. */
+  backup: string | null;
+  /** Server names added. */
+  adds: string[];
+  /** True when the rewrite also changes the file's spacing (its entries stay the same). */
+  reformats: boolean;
 }
 
 export interface Refusal {
@@ -65,6 +95,8 @@ export interface TakePlan {
   refused: Refusal[];
   /** The record of taken pieces this plan adds to. */
   ledger: string;
+  /** Config files that gain entries. */
+  configEdits: ConfigEdit[];
   /** Hash of the whole plan; `--apply` must repeat it. */
   fingerprint: string;
   warnings: string[];

@@ -30,9 +30,9 @@ export function cleanUpTo(text: string, maxChars: number): string {
 }
 
 /** JSON for the terminal: characters that JSON.stringify leaves raw (C1 controls, bidi marks) are escaped too. */
-export function safeJson(value: unknown): string {
+export function safeJson(value: unknown, space = 2): string {
   const escape = (c: string): string => [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join('');
-  return JSON.stringify(value, null, 2).replace(RAW_IN_JSON, escape);
+  return JSON.stringify(value, null, space).replace(RAW_IN_JSON, escape);
 }
 export const plural = (n: number, one: string, many = `${one}s`): string => `${num(n)} ${n === 1 ? one : many}`;
 

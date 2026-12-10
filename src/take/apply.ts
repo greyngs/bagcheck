@@ -1,11 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, open, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { errorCode } from '../inspect/fs-safe.ts';
+import { configProblem, MAX_CONFIG_BYTES } from './mcp.ts';
 import { makeDirs, writeProblem } from './target.ts';
-import type { BuiltPlan } from './types.ts';
+import type { BuiltPlan, ConfigEdit } from './types.ts';
 
 const LEDGER_MAX_BYTES = 5_000_000;
 // Never through a link, never blocking on a FIFO planted where the record should be.
@@ -14,7 +15,7 @@ const FILE_MODE = 0o644;
 const SCRIPT_MODE = 0o755;
 
 const LedgerEntry = z.object({
-  kind: z.enum(['skill', 'command', 'agent', 'rule']),
+  kind: z.enum(['skill', 'command', 'agent', 'rule', 'mcp']),
   name: z.string(),
   plugin: z.string(),
   version: z.string().nullable(),
@@ -23,6 +24,8 @@ const LedgerEntry = z.object({
   target: z.string(),
   takenAt: z.string(),
   files: z.array(z.object({ path: z.string(), sha256: z.string() })),
+  /** For an MCP server: the config file it was added to, the entry's hash, and the copy of the file before. */
+  server: z.object({ file: z.string(), name: z.string(), sha256: z.string(), backup: z.string().nullable() }).optional(),
 });
 const Ledger = z.object({ version: z.literal(1), pieces: z.array(LedgerEntry) });
 export type Ledger = z.infer<typeof Ledger>;
@@ -57,8 +60,12 @@ export async function readLedger(file: string): Promise<Ledger> {
   return parsed.data;
 }
 
+const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+
+/** The record's entries for what this apply writes; a server the user adds by command is not bagcheck's to record. */
 function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
-  return plan.pieces.map((p) => ({
+  const backupOf = (file: string): string | null => plan.configEdits.find((e) => e.file === file)?.backup ?? null;
+  return plan.pieces.filter((p) => p.server === undefined || p.server.file !== null).map((p) => ({
     kind: p.kind,
     name: p.name,
     plugin: p.plugin,
@@ -68,6 +75,7 @@ function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
     target: p.target,
     takenAt: now.toISOString(),
     files: p.files.map((f) => ({ path: f.to, sha256: f.sha256 })),
+    ...(p.server === undefined || p.server.file === null ? {} : { server: { file: p.server.file, name: p.server.name, sha256: sha256(JSON.stringify(p.server.config)), backup: backupOf(p.server.file) } }),
   }));
 }
 
@@ -77,15 +85,93 @@ interface Created {
   dirs: string[];
 }
 
-/** Creates a new file (never an existing one, never through a link) and records it as soon as it exists. */
-async function createFile(file: string, bytes: Buffer | string, mode: number, created: Created): Promise<void> {
+/**
+ * Creates a new file (never an existing one, never through a link) and records it as soon as it exists. With
+ * `exactMode` the mode is set as given, past the umask, so a replaced file keeps the mode it had.
+ */
+async function createFile(file: string, bytes: Buffer | string, mode: number, created: Created, exactMode = false): Promise<void> {
   const handle = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
   created.files.push(file);
   try {
+    if (exactMode) await handle.chmod(mode);
     await handle.writeFile(bytes);
   } finally {
     await handle.close();
   }
+}
+
+/** A config file this call replaced, with what it held before (null: it did not exist) and the hash it wrote. */
+interface Replaced {
+  file: string;
+  bytes: Buffer | null;
+  mode: number;
+  written: string;
+}
+
+const BACKUP_MODE = 0o600;
+
+/** The bytes and mode of a file as it is now, never through a link; null when it does not exist. */
+async function current(file: string): Promise<{ bytes: Buffer; mode: number } | null> {
+  let handle;
+  try {
+    handle = await open(file, READ_FLAGS);
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) throw new Error(`${file} is not a small regular file`);
+    return { bytes: await handle.readFile(), mode: info.mode & 0o777 };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Puts a file in place by writing a new file next to it and renaming it over, so it is never half written. */
+async function replace(file: string, bytes: Buffer, mode: number, created: Created): Promise<void> {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  await createFile(temp, bytes, mode, created, true);
+  await rename(temp, file);
+  created.files.splice(created.files.indexOf(temp), 1);
+}
+
+/**
+ * Adds the planned entries to a config file: only if the file is still the one planned, after keeping a copy of it.
+ * Records the old content first, so a later failure can put it back.
+ */
+async function editConfig(edit: ConfigEdit, bytes: Buffer, created: Created, replaced: Replaced[]): Promise<void> {
+  const problem = await configProblem(path.dirname(edit.file), edit.file);
+  if (problem !== null) throw new Error(problem);
+  const now = await current(edit.file);
+  if ((now === null ? null : sha256(now.bytes)) !== edit.before) throw new Error(`${edit.file} changed since the plan; run it again without --apply and check it`);
+  // The copy may hold the user's own secrets and sits in the project, so only its owner can read it.
+  if (now !== null && edit.backup !== null) await createFile(edit.backup, now.bytes, BACKUP_MODE, created, true);
+  const mode = now?.mode ?? FILE_MODE;
+  await replace(edit.file, bytes, mode, created);
+  replaced.push({ file: edit.file, bytes: now?.bytes ?? null, mode, written: edit.after });
+}
+
+/**
+ * Puts back the config files this call replaced; returns those it could not. A file that no longer holds what this
+ * call wrote was changed by someone else meanwhile, and is left as it is.
+ */
+async function restore(replaced: readonly Replaced[], created: Created): Promise<string[]> {
+  const left: string[] = [];
+  for (const r of [...replaced].reverse()) {
+    try {
+      const now = await current(r.file);
+      if (now === null || sha256(now.bytes) !== r.written) {
+        left.push(r.file);
+        continue;
+      }
+      if (r.bytes === null) await rm(r.file, { force: true });
+      else await replace(r.file, r.bytes, r.mode, created);
+    } catch {
+      left.push(r.file);
+    }
+  }
+  return left;
 }
 
 /** Removes what this call created; returns the files it could not remove. */
@@ -104,15 +190,24 @@ async function undo(created: Created): Promise<string[]> {
   return left;
 }
 
+export interface Applied {
+  created: string[];
+  /** Config files that gained entries. */
+  edited: string[];
+}
+
 /**
- * Writes every file of the plan and adds the pieces to the record. Files are created, never overwritten, never
- * through links; if anything fails (the record included), what this call created is removed again.
+ * Writes every file of the plan, adds the planned entries to config files, and adds the pieces to the record.
+ * Files are created, never overwritten, never through links; a config file is replaced only if it is still the
+ * one planned, after a copy of it is kept. If anything fails (the record included), config files are put back and
+ * what this call created is removed again.
  */
-export async function applyPlan(built: BuiltPlan, now: Date): Promise<string[]> {
+export async function applyPlan(built: BuiltPlan, now: Date): Promise<Applied> {
   const { plan, contents } = built;
   const ledger = await readLedger(plan.ledger);
   const allowBaseLink = plan.scope === 'user';
   const created: Created = { files: [], dirs: [] };
+  const replaced: Replaced[] = [];
   try {
     for (const file of plan.pieces.flatMap((p) => p.files)) {
       const bytes = contents.get(file.to);
@@ -121,6 +216,11 @@ export async function applyPlan(built: BuiltPlan, now: Date): Promise<string[]> 
       if (problem !== null) throw new Error(problem.message);
       await makeDirs(plan.base, path.dirname(file.to), created.dirs);
       await createFile(file.to, bytes, file.script ? SCRIPT_MODE : FILE_MODE, created);
+    }
+    for (const edit of plan.configEdits) {
+      const bytes = contents.get(edit.file);
+      if (bytes === undefined || sha256(bytes) !== edit.after) throw new Error(`No planned content for ${edit.file}`);
+      await editConfig(edit, bytes, created, replaced);
     }
     const temp = `${plan.ledger}.${randomUUID()}.tmp`;
     const problem = await writeProblem(plan.base, temp, allowBaseLink);
@@ -131,10 +231,17 @@ export async function applyPlan(built: BuiltPlan, now: Date): Promise<string[]> 
     await rename(temp, plan.ledger);
     created.files.splice(created.files.indexOf(temp), 1);
   } catch (err) {
-    const left = await undo(created);
-    if (left.length === 0) throw err;
+    const notRestored = await restore(replaced, created);
+    // A backup of a file that could not be put back is kept: it is the only copy of what was there.
+    const keep = new Set(plan.configEdits.filter((e) => notRestored.includes(e.file)).flatMap((e) => (e.backup === null ? [] : [e.backup])));
+    const left = await undo({ files: created.files.filter((f) => !keep.has(f)), dirs: created.dirs });
+    if (left.length === 0 && notRestored.length === 0) throw err;
     const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`${reason}. These files could not be removed again: ${left.join(', ')}`, { cause: err });
+    const parts = [
+      left.length > 0 ? `These files could not be removed again: ${left.join(', ')}` : '',
+      notRestored.length > 0 ? `These config files were not put back (they could not be, or changed meanwhile); their old content is in the .bak file next to them, if they had one: ${notRestored.join(', ')}` : '',
+    ].filter((x) => x !== '');
+    throw new Error(`${reason}. ${parts.join('. ')}`, { cause: err });
   }
-  return created.files;
+  return { created: created.files, edited: replaced.map((r) => r.file) };
 }

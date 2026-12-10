@@ -15,7 +15,7 @@ import { setupFile } from './review/setup-json.ts';
 import { applyPlan } from './take/apply.ts';
 import { buildPlan, parseSpec } from './take/plan.ts';
 import type { PieceSpec } from './take/types.ts';
-import { clean, renderInspection, safeJson } from './report/text.ts';
+import { clean, plural, renderInspection, safeJson } from './report/text.ts';
 
 const USAGE = `bagcheck: inspect a Claude Code plugin before you install it
 
@@ -293,10 +293,16 @@ async function runTake(rest: readonly string[], cwd: string, home: string): Prom
     return fail(1, 'The plan is not the one you saw: the files or the target changed. Run it again without --apply and check it.');
   }
   if (built.plan.pieces.length === 0) return fail(1, 'Nothing to take.');
+  if (built.plan.pieces.every((p) => (p.server?.command ?? null) !== null)) return fail(1, 'Nothing for bagcheck to write: run the commands the plan shows to add these servers.');
   try {
-    const written = await applyPlan(built, new Date());
+    const { created, edited } = await applyPlan(built, new Date());
     const skipped = built.plan.refused.length > 0 ? ` ${built.plan.refused.length} not taken, as the plan said.` : '';
-    return { code: 0, stdout: `Wrote ${written.length} files and updated ${built.plan.ledger}.${skipped}`, stderr: '' };
+    const backups = built.plan.configEdits.flatMap((e) => (e.backup === null ? [] : [e.backup]));
+    const files = created.filter((f) => !backups.includes(f));
+    const added = edited.length > 0 ? ` Added servers to ${edited.map(clean).join(', ')}${backups.length > 0 ? `; the old content is kept in ${backups.map(clean).join(', ')}` : ''}.` : '';
+    const commands = built.plan.pieces.flatMap((p) => p.server?.command ?? []);
+    const toRun = commands.length > 0 ? `\nbagcheck did not add these; run them yourself to add them for every project:\n${commands.join('\n')}` : '';
+    return { code: 0, stdout: `Wrote ${plural(files.length, 'file')} and updated ${built.plan.ledger}.${added}${skipped}${toRun}`, stderr: '' };
   } catch (err) {
     return fail(1, `Nothing was taken: ${message(err)}`);
   }

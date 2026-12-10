@@ -88,7 +88,16 @@ the same one, so nothing can change between what you saw and what is written. `-
   plugin is refused: outside a plugin it has no way to point at them.
 - **Refused**: scripts that read `CLAUDE_PLUGIN_ROOT` or `CLAUDE_PLUGIN_DATA` when they run, paths that leave
   the plugin, and anything whose target already exists. Nothing is ever overwritten.
-- **Not yet**: hooks and MCP servers, which mean editing `settings.json` or `~/.claude.json`.
+- **MCP servers** (`--piece mcp:<name>`): for a project, the entry is added to its `.mcp.json`. Nothing already
+  there is changed; the old file is kept as `.mcp.json.bagcheck-<hash>.bak`, and `--apply` stops if the file
+  changed since the plan. An env value must be exactly `${VAR}`, and a header `${VAR}` or `Bearer ${VAR}`; a
+  literal value, a credential option with a literal value (`--api-key abc`), something that looks like a key
+  (`sk-…`, `ghp_…`, a JWT), a URL with a password or query, or a server that runs files from its plugin is
+  refused. These checks catch the usual cases, not every possible secret: read the entry the plan shows. The
+  plan says where each variable goes (a header sent to which host, the command line, the program's env).
+  Servers started with `npx`, `uvx` and the like are flagged: they download what they run each time. For `--to user`,
+  bagcheck never edits `~/.claude.json`; the plan prints the `claude mcp add-json --scope user …` command for you.
+- **Not yet**: hooks, which mean editing `settings.json`.
 
 Each taken piece is recorded in `bagcheck/taken.json` (under `~/.claude` or the project's `.claude`): its plugin,
 version, license, and the hash of every file written. If a write fails, what was written is removed again.
