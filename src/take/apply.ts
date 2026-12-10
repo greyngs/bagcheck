@@ -1,12 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import { open, rename } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { errorCode } from '../inspect/fs-safe.ts';
 import { sha256 } from './source.ts';
 import { isInside, makeDirs, writeProblem } from './target.ts';
 import type { BuiltPlan } from './types.ts';
-import { createFile, editConfig, FILE_MODE, READ_FLAGS, removeCreated, restore, rollbackError, type Created, type Replaced } from './write.ts';
+import { createFile, editConfig, writeRecord, FILE_MODE, READ_FLAGS, removeCreated, restore, rollbackError, type Created, type Replaced } from './write.ts';
 
 const LEDGER_MAX_BYTES = 5_000_000;
 const SCRIPT_MODE = 0o755;
@@ -94,14 +93,7 @@ function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
 
 /** Replaces the record with `ledger`, through a new file renamed over it, so it is never half written. */
 export async function writeLedger(base: string, file: string, ledger: Ledger, allowBaseLink: boolean, created: Created): Promise<void> {
-  const temp = `${file}.${randomUUID()}.tmp`;
-  const problem = await writeProblem(base, temp, allowBaseLink);
-  if (problem !== null) throw new Error(problem.message);
-  await makeDirs(base, path.dirname(file), created.dirs);
-  await createFile(temp, `${JSON.stringify(ledger, null, 2)}\n`, 0o600, created);
-  // Renaming replaces the record (or a link in its place) without writing through it.
-  await rename(temp, file);
-  created.files.splice(created.files.indexOf(temp), 1);
+  await writeRecord(base, file, ledger, allowBaseLink, created);
 }
 
 export interface Applied {

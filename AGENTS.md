@@ -62,8 +62,17 @@ sum it up.
    hooks are not measured. Subagent runs (`<session>/subagents/`) are read too, newest first, within byte caps.
    A call in a project that has its own piece of that name is not credited to the user's piece. Duplicates reuse
    `fit/overlap.ts` on the setup against itself. `bagcheck plan` writes the proposal as `setup.json` (new file,
-   a private temp folder by default, since it lists the user's folders). `/bagcheck:review` judges and recommends;
-   moving pieces is left to the user, by rule 1, with quoted `mv -n --` commands. `review --html` writes the
+   a private temp folder by default, since it lists the user's folders). `/bagcheck:review` judges and recommends.
+   `bagcheck move` (`src/move/`) applies a move after the same plan, fingerprint and yes as take: it copies a
+   skill, command, subagent or rule of `~/.claude` into each project's `.claude` (new files only; a piece with a
+   link inside, or key-like text when it goes to a project, is refused), then sets the original aside in
+   `~/.claude/bagcheck/aside/<id>/` (never deleted) and records it in `~/.claude/bagcheck/moved.json`.
+   `move --undo` puts the originals back into free places and removes the copies still as written, with the same
+   path checks as `take --undo`; it checks every path in the record against where a move of that piece would have
+   put it (a forged record can name only those). Files named like secrets (dotfiles, keys, `credential`) never go
+   into a project. Accepted gaps: a process killed mid-apply leaves the originals in the aside folder with no
+   record, and a file created between the check and the rename can be replaced (Node has no no-replace rename).
+   Plugins and MCP servers are not moved: the skill gives the commands. `review --html` writes the
    review as one leaflet page (`src/report/review-html.ts`), with the same rules as phase 3's page.
 
 ## Rules that must not break
@@ -73,6 +82,8 @@ sum it up.
    Besides new files, it may add entries to a project's `.mcp.json` and hooks to `settings.local.json` or
    `~/.claude/settings.json` (keeping a backup, never changing an existing entry); it never writes `~/.claude.json`.
    `take --undo --apply` removes what a take wrote, only where it is still as written, after the same plan and yes.
+   `move --apply` copies pieces of `~/.claude` into projects and moves the originals aside, never deleting them;
+   `move --undo --apply` puts them back.
 2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
    becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
    symlinks outside the inspected folder and files over 1 MB.

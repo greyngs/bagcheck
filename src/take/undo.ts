@@ -11,7 +11,7 @@ import type { ConfigEdit, PieceSpec, Refusal, TakeScope } from './types.ts';
 import { editConfig, READ_FLAGS, removeCreated, restore, rollbackError, type Created, type Replaced } from './write.ts';
 
 /** Folders a piece lives in; they are never removed, even when empty, and a removed file must lie below one. */
-const TOP_FOLDERS = new Set(['skills', 'commands', 'agents', 'rules', 'hooks']);
+export const TOP_FOLDERS = new Set(['skills', 'commands', 'agents', 'rules', 'hooks']);
 /** More files than any take writes for one piece: a record listing more is not one bagcheck wrote. */
 const MAX_RECORD_FILES = 1000;
 
@@ -68,7 +68,7 @@ interface Input {
 }
 
 /** The sha256 of a file as it is now, never through a link; null when it is not there. */
-async function hashOf(file: string): Promise<string | null> {
+export async function hashOf(file: string): Promise<string | null> {
   let handle;
   try {
     handle = await open(file, READ_FLAGS);
@@ -92,7 +92,7 @@ async function hashOf(file: string): Promise<string | null> {
  * could name anything: only a plain absolute path below one of the piece folders of the target `.claude`, with no
  * link on the way (the base itself may be a link only for the user's own `~/.claude`), is ever removed.
  */
-async function removalProblem(base: string, file: string, scope: TakeScope): Promise<string | null> {
+export async function removalProblem(base: string, file: string, scope: TakeScope): Promise<string | null> {
   const rel = path.relative(base, file);
   const [top, ...rest] = rel.split(path.sep);
   if (path.resolve(file) !== file || !isInside(base, file) || top === undefined || !TOP_FOLDERS.has(top) || rest.length === 0) {
@@ -254,7 +254,7 @@ export async function buildUndo(opts: UndoOptions): Promise<BuiltUndo> {
 }
 
 /** Removes the folders a removed file leaves empty, up to (not including) the top folders and the base. */
-async function pruneEmpty(base: string, files: readonly string[]): Promise<void> {
+export async function pruneEmpty(base: string, files: readonly string[]): Promise<void> {
   const dirs = [...new Set(files.map((f) => path.dirname(f)))].sort((a, b) => b.length - a.length);
   for (let dir of dirs) {
     while (dir !== base && isInside(base, dir) && !(path.dirname(dir) === base && TOP_FOLDERS.has(path.basename(dir)))) {
@@ -278,7 +278,7 @@ export interface Undone {
 }
 
 /** Moves a file back unless something new now sits at its place; returns whether it did. */
-async function moveBack(from: string, to: string): Promise<boolean> {
+export async function moveBack(from: string, to: string): Promise<boolean> {
   try {
     await lstat(from);
     return false;

@@ -9,7 +9,10 @@ import { renderFit } from './report/fit-text.ts';
 import { renderFitHtml } from './report/html.ts';
 import { renderReviewHtml } from './report/review-html.ts';
 import { renderReview } from './report/review-text.ts';
+import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderTakePlan, renderUndoPlan } from './report/take-text.ts';
+import { applyMove, applyMoveUndo } from './move/apply.ts';
+import { buildMove, buildMoveUndo, parseMoveSpec, type MoveSpec } from './move/plan.ts';
 import { reviewSetup } from './review/review.ts';
 import { setupFile } from './review/setup-json.ts';
 import { applyPlan } from './take/apply.ts';
@@ -34,12 +37,18 @@ Usage:
   bagcheck review [--project <dir>]... [--json | --html [--out <file.html>]]
                                        Review your own setup: where each piece belongs, unused and repeated pieces;
                                        --html writes it as one page
+  bagcheck move --piece <kind:name>... (--to <project>... | --to none) [--json] [--apply <fingerprint>]
+                                       Move pieces of ~/.claude into projects, or only set them aside, as review
+                                       proposes; with --apply, do it
+  bagcheck move --undo --piece <kind:name>... [--json] [--apply <fingerprint>]
+                                       Put moved pieces back and remove their copies
   bagcheck plan [--project <dir>]... [--out <file.json>]
                                        Write the review's proposal (a base and one profile per stack) as JSON
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
-into your setup (or, with --undo, removes what it took and is still as it wrote it), and only what its plan showed; view, review --html and plan write one new file of their own.
+into your setup (or, with --undo, removes what it took and is still as it wrote it), and move --apply sets pieces
+aside and copies them, never deleting; both do only what their plan showed; view, review --html and plan write one new file of their own.
 fit, view, review and plan find your projects in Claude Code's history unless --project is given.
 review and plan count uses from the sessions Claude Code keeps: names and counts only, never the text.`;
 
@@ -341,6 +350,89 @@ async function runTake(rest: readonly string[], cwd: string, home: string): Prom
   }
 }
 
+export interface MoveArgs {
+  specs: MoveSpec[];
+  /** Project folders; empty with `--to none`. */
+  to: string[];
+  undo: boolean;
+  json: boolean;
+  apply: string | null;
+}
+
+export function parseMoveArgs(rest: readonly string[]): MoveArgs | { error: string } {
+  const specs: MoveSpec[] = [];
+  const to: string[] = [];
+  let none = false;
+  let undo = false;
+  let json = false;
+  let apply: string | null = null;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? '';
+    if (arg === '--json') json = true;
+    else if (arg === '--undo') undo = true;
+    else if (['--piece', '--to', '--apply'].includes(arg)) {
+      const value = rest[i + 1];
+      if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
+      i += 1;
+      if (arg === '--piece') {
+        const spec = parseMoveSpec(value);
+        if ('error' in spec) return spec;
+        specs.push(spec);
+      } else if (arg === '--to') {
+        if (value === 'none') none = true;
+        else to.push(value);
+      } else {
+        if (apply !== null) return { error: 'Give --apply once.' };
+        if (!FINGERPRINT.test(value)) return { error: 'The fingerprint is the 64 characters the plan printed.' };
+        apply = value;
+      }
+    } else return { error: arg.startsWith('--') ? `Unknown option: ${arg}` : 'move works on ~/.claude; it takes no folder (use --to).' };
+  }
+  if (specs.length === 0) return { error: 'Name at least one --piece, such as --piece skill:notes.' };
+  if (undo && (to.length > 0 || none)) return { error: 'move --undo reads where the pieces went from the record; give no --to.' };
+  if (!undo && none === (to.length > 0)) return { error: 'Say where with --to <project> (repeatable), or --to none to only set them aside.' };
+  return { specs, to, undo, json, apply };
+}
+
+async function runMove(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseMoveArgs(rest);
+  if ('error' in args) return fail(2, args.error);
+  const projects = args.to.map((p) => path.resolve(cwd, p));
+  for (const project of projects) if (!(await isDirectory(project))) return fail(1, `Not a folder: ${project}`);
+  try {
+    if (args.undo) {
+      const built = await buildMoveUndo({ home, specs: args.specs });
+      if (args.apply === null) return { code: 0, stdout: args.json ? safeJson(built.plan) : renderMoveUndoPlan(built.plan), stderr: '' };
+      if (args.apply !== built.plan.fingerprint) return fail(1, 'The plan is not the one you saw: the files or the record changed. Run it again without --apply and check it.');
+      if (built.plan.pieces.length === 0) return fail(1, 'Nothing to undo.');
+      const { restored, removed, leftover } = await applyMoveUndo(built).catch((err: unknown) => {
+        throw new ApplyFailed(err);
+      });
+      const left = leftover.length > 0 ? ` The removed copies could not be deleted from ${leftover.map(clean).join(', ')}; delete that folder yourself.` : '';
+      return { code: 0, stdout: `Put back ${plural(restored.length, 'file')} and removed ${plural(removed.length, 'copy', 'copies')}.${left}`, stderr: '' };
+    }
+    const built = await buildMove({ home, specs: args.specs, projects });
+    if (args.apply === null) return { code: 0, stdout: args.json ? safeJson(built.plan) : renderMovePlan(built.plan), stderr: '' };
+    if (args.apply !== built.plan.fingerprint) return fail(1, 'The plan is not the one you saw: the files, the projects or the record changed. Run it again without --apply and check it.');
+    if (built.plan.pieces.length === 0) return fail(1, 'Nothing to move.');
+    const { copied, setAside } = await applyMove(built, new Date()).catch((err: unknown) => {
+      throw new ApplyFailed(err);
+    });
+    const skipped = built.plan.refused.length > 0 ? ` ${built.plan.refused.length} not moved, as the plan said.` : '';
+    return { code: 0, stdout: `Wrote ${plural(copied.length, 'copy', 'copies')} and set ${plural(setAside.length, 'file')} aside in ${clean(built.plan.aside)}.${skipped}`, stderr: '' };
+  } catch (err) {
+    // A failed apply was rolled back; its message names anything that could not be put back.
+    if (err instanceof ApplyFailed) return fail(1, `It did not go through, and what it had done was undone: ${message(err.cause)}`);
+    return fail(1, `Nothing was changed: ${message(err)}`);
+  }
+}
+
+class ApplyFailed extends Error {
+  constructor(cause: unknown) {
+    super('apply failed', { cause });
+  }
+}
+
 export async function run(args: readonly string[], cwd: string, home = homedir()): Promise<CliResult> {
   const [command, ...rest] = args;
   if (command === undefined || command === 'help' || command === '--help') return { code: 0, stdout: USAGE, stderr: '' };
@@ -348,6 +440,7 @@ export async function run(args: readonly string[], cwd: string, home = homedir()
   if (command === 'fit') return runFit(rest, cwd, home);
   if (command === 'view') return runView(rest, cwd, home);
   if (command === 'take') return runTake(rest, cwd, home);
+  if (command === 'move') return runMove(rest, cwd, home);
   if (command === 'review' || command === 'plan') return runReview(rest, cwd, home, command);
   return fail(2, `Unknown command: ${command}\n\n${USAGE}`);
 }

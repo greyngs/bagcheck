@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, rename, rm, rmdir } from 'node:fs/promises';
+import path from 'node:path';
 import { errorCode } from '../inspect/fs-safe.ts';
 import { configProblem, MAX_CONFIG_BYTES } from './config.ts';
 import { sha256 } from './source.ts';
+import { makeDirs, writeProblem } from './target.ts';
 import type { ConfigEdit } from './types.ts';
 
 // Never through a link, never blocking on a FIFO planted where a file should be.
@@ -133,4 +135,16 @@ export function rollbackError(err: unknown, left: readonly string[], notRestored
     notRestored.length > 0 ? `These config files were not put back (they could not be, or changed meanwhile); their old content is in the .bak file next to them, if they had one: ${notRestored.join(', ')}` : '',
   ].filter((x) => x !== '');
   return new Error(`${reason}. ${parts.join('. ')}`, { cause: err });
+}
+
+/** Replaces a record file with `value` as JSON, through a new file renamed over it, so it is never half written. */
+export async function writeRecord(base: string, file: string, value: unknown, allowBaseLink: boolean, created: Created): Promise<void> {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  const problem = await writeProblem(base, temp, allowBaseLink);
+  if (problem !== null) throw new Error(problem.message);
+  await makeDirs(base, path.dirname(file), created.dirs);
+  await createFile(temp, `${JSON.stringify(value, null, 2)}\n`, 0o600, created);
+  // Renaming replaces the record (or a link in its place) without writing through it.
+  await rename(temp, file);
+  created.files.splice(created.files.indexOf(temp), 1);
 }

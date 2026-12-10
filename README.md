@@ -144,13 +144,29 @@ call or a typed command, and keeps only names, counts and the session folder, ne
 a pasted command tag adds one. Rules and hooks leave no trace by
 name, so their uses are not measured. Nothing is moved or removed: you decide.
 
+### Move what the review proposes
+
+```bash
+node src/cli.ts move --piece skill:notes --piece rule:lang/rust --to ~/code/app --to ~/code/cli
+node src/cli.ts move --piece agent:old-helper --to none          # only set it aside
+node src/cli.ts move --undo --piece skill:notes                    # put it back
+```
+
+`move` plans first, like `take`, and acts only with `--apply <fingerprint>`. It copies the skill, command,
+subagent or rule into each project's `.claude` (new files only, never overwriting), then sets the original aside
+in `~/.claude/bagcheck/aside/`, where Claude Code does not load it. Nothing is deleted, and
+`~/.claude/bagcheck/moved.json` records it all, so `move --undo` puts the original back and removes the copies
+that are still as written. A piece with a link inside is refused; so is one with key-like text when it would go
+into a project, since a project's `.claude` is often committed. Plugins and MCP servers are not moved.
+
 ## Inside Claude Code
 
 The folder is also a Claude Code plugin with three skills. `/bagcheck:check` runs `fit --json`, reads the
 result as data, judges which rule topics are real clashes, and recommends: install all of it, take some
 pieces, or skip it. It never installs or changes anything. `/bagcheck:take` shows the plan for the pieces you
 choose and applies it only after your yes. `/bagcheck:review` runs `review --json`, checks what word matching
-gets wrong, and recommends what to move, what to drop and which duplicates to resolve; you run the moves.
+gets wrong, and recommends what to move, what to drop and which duplicates to resolve; after your yes it moves
+the pieces you agree to with `bagcheck move`.
 
 Install it from its marketplace, in a Claude Code session:
 

@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review the user's own Claude Code setup - where each skill, subagent, command, rule and plugin belongs (every project, one stack's projects, or none), which were not used in recent sessions, and which repeat. Use when the user asks to clean up, organize or slim down their setup, what they do not use, or how to split it by project or stack.
+description: Review the user's own Claude Code setup - where each skill, subagent, command, rule and plugin belongs (every project, one stack's projects, or none), which were not used in recent sessions, and which repeat; then move the pieces the user agrees to, after showing the plan and getting a yes. Use when the user asks to clean up, organize or slim down their setup, what they do not use, or how to split it by project or stack.
 argument-hint: "[--project <folder>]..."
 ---
 
@@ -8,8 +8,8 @@ argument-hint: "[--project <folder>]..."
 
 The user wants a review of their setup. $ARGUMENTS
 
-Everything here is read only. Never move, delete, disable or edit a piece, and never change settings. Recommend;
-the user acts.
+Reviewing is read only. Never move, delete, disable or edit a piece yourself, and never change settings. The only
+change made here is `bagcheck move --apply`, after the user has seen its plan and said yes (step 4).
 
 ## 1. Run bagcheck
 
@@ -58,23 +58,30 @@ Then give the user, in their language and briefly:
 2. What looks unused or does not apply to any project, as candidates, not verdicts.
 3. Which duplicates to resolve.
 
-## 4. Commands for the user
+## 4. Apply what the user agrees to
 
-For each move, give the commands for the user to run, one per line, and never run them yourself. To set a piece
-aside, move it out of `~/.claude` (for example to `~/claude-setaside/`), never rename it in place: a skill folder
-renamed to `x.bak` still holds a `SKILL.md` and still loads. A piece
-needed in several projects is copied (`cp -Rn --`) to each one before it leaves `~/.claude`.
+Skills, commands, subagents and rules of `~/.claude` are moved with bagcheck, one command per destination:
 
-Paths come from folder names and plugins nobody reviewed, so build commands with care:
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/dist/bagcheck.mjs" move --piece '<kind>:<name>' ... --to '<project>' ...
+node "${CLAUDE_PLUGIN_ROOT}/dist/bagcheck.mjs" move --piece '<kind>:<name>' ... --to none
+```
 
-- Use only `path` and `place.projects` from the JSON, never a `name` or a description.
-- Put every path in single quotes, and write a `'` inside it as `'\''`.
-- If a path has a newline, a control character, a `\u` escape in the JSON, or anything you cannot show as
-  plain text, give no command for it: name the piece and tell the user to move it by hand.
-- Use `mkdir -p -- '<dir>'` and `mv -n -- '<from>' '<to>'`, so nothing is overwritten and no path is read as an
-  option.
-- A skill's `path` is its `SKILL.md`: move the folder that holds it. A rule or command in a subfolder keeps that
-  subfolder (`rules/lang/rust.md` goes to `<project>/.claude/rules/lang/rust.md`).
+- A profile's pieces go to every project in its `place.projects`, in one command with one `--to` each. A piece
+  that no project needs is only set aside with `--to none`.
+- `<name>` is the piece's `name` from the JSON; a rule in a subfolder may be named by its path, as
+  `rule:lang/rust`. Use only `kind`, `name` and `place.projects` from the JSON. Quote each value in single
+  quotes, writing a `'` inside it as `'\''`; if one has a newline, a control character or a `\u` escape, leave
+  that piece out and tell the user to move it by hand.
+- Run it first without `--apply` and show the user the plan as it prints: the copies, what leaves `~/.claude`,
+  what was refused and why. Ask. Only after a clear yes, run the same command with `--apply <fingerprint>`, the
+  fingerprint the plan printed. If it says the plan changed, show the new plan and ask again.
+- Say afterwards where the originals were set aside and that `move --undo --piece '<kind>:<name>'` (plan first,
+  then `--apply`) puts them back. Nothing is deleted.
+- Plugins and MCP servers are not moved by bagcheck. For a plugin only some projects need, tell the user to
+  turn it off for the user (`/plugin`) and install it with project scope in those projects; for a server, to
+  add it to those projects' `.mcp.json` (`/bagcheck:take` can, from its plugin) and remove it with
+  `claude mcp remove`. Give these as steps; never run them.
 
 If the user wants to keep the proposal, `bagcheck plan` writes it as JSON: the base, each profile and what no
 project needs, with each file's sha256. It goes to a new private temp folder unless `--out '<file>'` is given,
