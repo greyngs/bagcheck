@@ -1,0 +1,69 @@
+# bagcheck: guide for the next contributor
+
+The README is for users; this file is for whoever continues the work, human or agent.
+
+## What and why
+
+Claude Code lets people add skills, plugins, hooks, subagents and MCP servers, but its own screens say little
+about what each one does or costs. People install whole bundles from recommendations (ECC: 314 skills, 71
+subagents, 98 commands, 27 hooks) without knowing what they carry. The owner's study
+(`github.com/greyngs/skill-dose-bench`) showed the cost: past the skill listing budget, descriptions are
+dropped and the agent stops using those skills (19% instead of 100%), and 300 skills make tasks cost ×1.34 to
+×2.02.
+
+This project replaces `agent-rpg` (an RPG character sheet of the setup), which the owner found hard to read
+and only diagnostic. The owner keeps the full vision in a private document, outside the repo; the phases below
+sum it up.
+
+## Phases
+
+1. **Inspector** (done): read a plugin, marketplace or folder; report contents, cost per turn, hooks,
+   servers. `src/inspect/`, `src/report/text.ts`, `src/cli.ts`.
+2. **Fit with you** (first version): read the user's setup and project stacks; flag overlaps, clashes with
+   their rules, and pieces that do not apply. `src/fit/`, `src/report/fit-text.ts`. Projects come from Claude
+   Code's history, not from a folder layout. Rule clashes are evidence only (lines on the same topic); the
+   `/bagcheck:check` skill (`skills/check/SKILL.md`, plugin manifest in `.claude-plugin/`) has Claude judge
+   them and recommend. The skill runs `dist/bagcheck.mjs` (`npm run build`, esbuild), because a git install has no `node_modules`;
+   rebuild it after any change in `src/`. It is the one build output committed, by the owner's choice: its first
+   line holds a hash of `src/` and `package-lock.json` (`scripts/source-hash.ts`), and `test/dist.test.ts` fails
+   when it is stale. The marketplace is `.claude-plugin/marketplace.json`, with the plugin at the repo root.
+3. **HTML view** (first version): `bagcheck view` writes the fit as one page, styled as a medicine package
+   leaflet (`src/report/html.ts`, `html-style.ts`, `turn-map.ts`; product notes in PRODUCT.md). No script; a
+   CSP pins the one style block by hash and blocks the network. Every read value goes through `esc()`.
+4. **Take pieces** (first version): `bagcheck take` plans the copy of skills, commands, subagents and rules
+   (`src/take/`), with a fingerprint that `--apply` must repeat; `/bagcheck:take` shows the plan and applies it
+   after a yes. Files are created with `wx`, never overwritten, rolled back on failure, and recorded in
+   `bagcheck/taken.json`. Hooks and MCP servers are not taken yet. Nothing under the target `.claude` may be a link; the check runs before each write, but Node has no
+   `openat`, so a second local process swapping a folder between check and write is an accepted gap.
+5. **Plan and review** (first version): `bagcheck review` reads the user's own setup (`src/review/`) and says
+   where each piece belongs: the base (`~/.claude`) when every project uses it, a profile (the projects of its
+   stacks, or that called it) or none. Uses come from the sessions Claude Code keeps (`usage.ts`: only lines with
+   a tool call or a typed command are parsed, and only names, counts and the session folder are kept); rules and
+   hooks are not measured. Subagent runs (`<session>/subagents/`) are read too, newest first, within byte caps.
+   A call in a project that has its own piece of that name is not credited to the user's piece. Duplicates reuse
+   `fit/overlap.ts` on the setup against itself. `bagcheck plan` writes the proposal as `setup.json` (new file,
+   a private temp folder by default, since it lists the user's folders). `/bagcheck:review` judges and recommends;
+   moving pieces is left to the user, by rule 1, with quoted `mv -n --` commands. Not yet: an HTML view of the
+   review.
+
+## Rules that must not break
+
+1. **Read only.** Never install, start a server, run a hook or an install script. Writing to the user's config
+   happens only in phase 4 (`take --apply`), through Claude, after showing the exact change and getting a yes.
+2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
+   becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
+   symlinks outside the inspected folder and files over 1 MB.
+3. **Secrets are names only.** For MCP and LSP servers keep the program name, host and env variable names;
+   never arguments, header values or env values.
+4. **Estimates say so.** Tokens are about 3 characters per token; the listing budget uses Claude Code's 4
+   characters per token at 1% of the window.
+5. **Real names.** Skills, subagents, hooks, plugins: no metaphor layer.
+
+## Conventions
+
+- TypeScript strict, run directly by Node 24 (type stripping): only erasable syntax, imports with `.ts`.
+  No `any`, no silenced errors, no debug `console.log`.
+- Everything in the project is in English: code, comments, names, commits, CLI output, docs and pages such as
+  the HTML view. Only the conversation with the owner is in Spanish.
+- Tests with Vitest for logic and for every bug fixed; fixtures are built in temp folders (`test/helpers.ts`).
+- Ask before committing, pushing or adding a dependency (say which and why).

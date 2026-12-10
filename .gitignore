@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+.DS_Store
+*.log
+
+# Owner-only notes and design-tool state, kept out of the repo
+docs/
+.impeccable/

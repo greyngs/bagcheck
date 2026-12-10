@@ -1,0 +1,14 @@
+{
+  "name": "bagcheck",
+  "owner": {
+    "name": "greyngs"
+  },
+  "description": "bagcheck: a package leaflet for Claude Code plugins.",
+  "plugins": [
+    {
+      "name": "bagcheck",
+      "source": "./",
+      "description": "Check a Claude Code plugin before you install it, take only the pieces you want, and review the setup you already have."
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "bagcheck",
+  "version": "0.0.1",
+  "description": "Check a Claude Code plugin before you install it: what it brings, what it costs every turn, what runs on its own, and how it fits your setup and projects.",
+  "author": { "name": "greyngs" },
+  "license": "MIT"
+}

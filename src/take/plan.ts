@@ -1,0 +1,386 @@
+import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { createReader, errorCode, listEntries, MAX_WALK_DEPTH, readRaw, resolveInside, type Reader } from '../inspect/fs-safe.ts';
+import { inspectPath, readJson } from '../inspect/inspect.ts';
+import type { ListedPiece, PluginInspection } from '../inspect/types.ts';
+import { readLedger } from './apply.ts';
+import {
+  asText,
+  changedLines,
+  importCandidates,
+  isJs,
+  isScript,
+  jsImports,
+  PLUGIN_FILES,
+  pluginRootRefs,
+  readsOwnFolder,
+  rewriteRootRefs,
+  SKILL_DIR_VAR,
+  usesPluginData,
+  usesPluginRoot,
+} from './deps.ts';
+import { powersOf } from './powers.ts';
+import { isInside, writeProblem } from './target.ts';
+import { TAKE_KINDS, type BuiltPlan, type PieceSpec, type PlannedFile, type PlannedPiece, type Refusal, type Rewrite, type TakeKind, type TakePlan, type TakeScope } from './types.ts';
+
+export const MAX_PIECE_FILES = 200;
+export const MAX_PIECE_BYTES = 5_000_000;
+export const LEDGER_FILE = path.join('bagcheck', 'taken.json');
+const SKIP_NAMES = new Set(['node_modules', '.git', '.DS_Store']);
+const SECRET_NAME = /^\.env/;
+/** Parts of a plugin a reference may not pull in: secrets, history, installed packages. */
+const FORBIDDEN_REF = /(^|\/)(\.git|node_modules|\.env[^/]*)(\/|$)/;
+const LICENSE_FILES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING'];
+const KIND_DIR: Record<TakeKind, string> = { skill: 'skills', command: 'commands', agent: 'agents', rule: 'rules' };
+// Plain names only: a spec ends up in a shell command, so no quotes, `$`, `;`, backticks or spaces.
+const SPEC = /^(?:([\w.@+-]+)\/)?(skill|command|agent|rule):([\w.@+:-]+)$/;
+const DEFAULT_MODE = 0o644;
+const NO_PLUGIN_FILES =
+  'it needs files from its plugin (${CLAUDE_PLUGIN_ROOT}), and outside a plugin a command, subagent or rule has no way to point at them. Install the plugin instead.';
+
+export function parseSpec(text: string): PieceSpec | { error: string } {
+  const match = SPEC.exec(text);
+  const kind = TAKE_KINDS.find((k) => k === match?.[2]);
+  const name = match?.[3];
+  if (kind === undefined || name === undefined) {
+    return { error: `Not a piece: ${text}. Write kind:name (skill, command, agent or rule), or plugin/kind:name.` };
+  }
+  return { plugin: match?.[1] ?? null, kind, name, text };
+}
+
+export interface PlanOptions {
+  candidate: string;
+  specs: readonly PieceSpec[];
+  scope: TakeScope;
+  /** The home folder for the user scope, the project folder for the project scope. */
+  dir: string;
+}
+
+class Refused extends Error {
+  override name = 'Refused';
+}
+
+function piecesOf(plugin: PluginInspection, kind: TakeKind): ListedPiece[] {
+  return { skill: plugin.skills, command: plugin.commands, agent: plugin.agents, rule: plugin.rules }[kind];
+}
+
+const fileName = (piece: ListedPiece): string => path.basename(piece.kind === 'skill' ? path.dirname(piece.path) : piece.path, '.md');
+
+/** The plugin and piece a spec names (by listed name first, then by file name), or why it cannot be taken. */
+function find(plugins: readonly PluginInspection[], spec: PieceSpec): { plugin: PluginInspection; piece: ListedPiece } {
+  const inPlugins = plugins.filter((p) => spec.plugin === null || p.name === spec.plugin);
+  const matching = (test: (p: ListedPiece) => boolean) =>
+    inPlugins.flatMap((plugin) => piecesOf(plugin, spec.kind).filter(test).map((piece) => ({ plugin, piece })));
+  const byName = matching((p) => p.name === spec.name);
+  const matches = byName.length > 0 ? byName : matching((p) => fileName(p) === spec.name);
+  const first = matches[0];
+  if (first === undefined) throw new Refused(`no ${spec.kind} named ${spec.name}${spec.plugin === null ? '' : ` in plugin ${spec.plugin}`}`);
+  if (matches.length > 1) {
+    const where = matches.map((m) => `${m.plugin.name}: ${m.piece.path}`).join('; ');
+    throw new Refused(`several pieces match (${where}); write plugin/${spec.kind}:<name> with the name it lists`);
+  }
+  return first;
+}
+
+/** Files under a folder, links and junk left out, stopping at the cap. */
+async function filesUnder(reader: Reader, dir: string): Promise<string[]> {
+  const found: string[] = [];
+  const visit = async (rel: string, depth: number): Promise<boolean> => {
+    for (const entry of await listEntries(reader, rel)) {
+      if (found.length > MAX_PIECE_FILES) return false;
+      if (entry.isLink || SKIP_NAMES.has(entry.name) || SECRET_NAME.test(entry.name)) continue;
+      if (entry.isFile) found.push(entry.rel);
+      else if (entry.isDir && depth < MAX_WALK_DEPTH && !(await visit(entry.rel, depth + 1))) return false;
+    }
+    return true;
+  };
+  await visit(dir, 1);
+  return found;
+}
+
+/** Whether rel is a folder or a file whose real path stays inside `within` (a plugin root), or null. */
+async function lookup(reader: Reader, rel: string, within: string): Promise<'dir' | 'file' | null> {
+  const real = await resolveInside(reader, rel);
+  const realRoot = await resolveInside(reader, within);
+  if (real === null || realRoot === null || !isInside(realRoot, real)) return null;
+  try {
+    return (await stat(real)).isDirectory() ? 'dir' : 'file';
+  } catch {
+    // Gone or unreadable since it was resolved: treated as not there.
+    return null;
+  }
+}
+
+/**
+ * Refuses a file that is, or through a link resolves to, part of `.git`, `node_modules` or an `.env` file: a
+ * local folder may hold real secrets, and a reference, an import or a link must not carry them into a copy.
+ */
+async function refuseSecrets(reader: Reader, plugin: PluginInspection, from: string): Promise<void> {
+  const real = await resolveInside(reader, from);
+  const realRoot = await resolveInside(reader, plugin.root);
+  const relReal = real !== null && realRoot !== null ? path.relative(realRoot, real) : '';
+  for (const rel of [path.relative(plugin.root, from), relReal]) {
+    if (FORBIDDEN_REF.test(rel.split(path.sep).join('/'))) throw new Refused(`${from} is (or points at) ${rel}, which bagcheck does not copy`);
+  }
+}
+
+interface License {
+  name: string | null;
+  file: string | null;
+}
+
+async function licenseOf(reader: Reader, pluginRoot: string): Promise<License> {
+  const manifest = await readJson(reader, path.join(pluginRoot, '.claude-plugin', 'plugin.json'));
+  const declared = typeof manifest === 'object' && manifest !== null && 'license' in manifest && typeof manifest.license === 'string' ? manifest.license : null;
+  for (const dir of [...new Set([pluginRoot, '.'])]) {
+    for (const name of LICENSE_FILES) {
+      const rel = path.join(dir, name);
+      if ((await lookup(reader, rel, '.')) === 'file') return { name: declared ?? `see ${name}`, file: rel };
+    }
+  }
+  return { name: declared, file: null };
+}
+
+interface Draft {
+  /** Source path in the candidate → absolute target path. */
+  files: Map<string, string>;
+  out: Map<string, { bytes: Buffer; mode: number; script: boolean }>;
+  rewrites: Rewrite[];
+  powers: string[];
+  warnings: Set<string>;
+}
+
+interface SkillContext {
+  reader: Reader;
+  plugin: PluginInspection;
+  skillDir: string;
+  target: string;
+  base: string;
+  draft: Draft;
+  queue: string[];
+}
+
+const zoneOf = (ctx: SkillContext, from: string): 'skill' | 'plugin' => (isInside(ctx.skillDir, from) ? 'skill' : 'plugin');
+
+function enqueue(ctx: SkillContext, from: string): void {
+  if (ctx.draft.files.has(from)) return;
+  if (ctx.draft.files.size >= MAX_PIECE_FILES) throw new Refused(`it needs more than ${MAX_PIECE_FILES} files`);
+  const to =
+    zoneOf(ctx, from) === 'skill'
+      ? path.join(ctx.target, path.relative(ctx.skillDir, from))
+      : path.join(ctx.target, PLUGIN_FILES, path.relative(ctx.plugin.root, from));
+  if ([...ctx.draft.files.values()].includes(to)) throw new Refused(`two of its files would be written to ${to}`);
+  ctx.draft.files.set(from, to);
+  ctx.queue.push(from);
+}
+
+/** The new text for a `${CLAUDE_PLUGIN_ROOT}/<ref>`, copying what it names, or null to leave it (often an example). */
+async function resolveRef(ctx: SkillContext, from: string, ref: string): Promise<string | null> {
+  const rel = path.normalize(path.join(ctx.plugin.root, ref));
+  if (!isInside(ctx.plugin.root, rel)) throw new Refused(`${from} points at ${ref}, outside its plugin`);
+  if (FORBIDDEN_REF.test(ref)) throw new Refused(`${from} points at ${ref}, which bagcheck does not copy`);
+  const kind = await lookup(ctx.reader, rel, ctx.plugin.root);
+  if (kind === null) {
+    ctx.draft.warnings.add(`${from} mentions \${CLAUDE_PLUGIN_ROOT}/${ref}, which is not in the plugin; left as it is (it may be an example).`);
+    return null;
+  }
+  if (kind === 'dir') for (const file of await filesUnder(ctx.reader, rel)) enqueue(ctx, file);
+  else enqueue(ctx, rel);
+  const inSkill = zoneOf(ctx, rel) === 'skill' ? path.relative(ctx.skillDir, rel) : path.join(PLUGIN_FILES, path.relative(ctx.plugin.root, rel));
+  const slash = ref.endsWith('/') && inSkill !== '' ? '/' : '';
+  return `${SKILL_DIR_VAR}/${inSkill.split(path.sep).join('/')}${slash}`;
+}
+
+/** Rewrites plugin paths in a text file of the skill; returns the bytes to write. */
+async function rewriteText(ctx: SkillContext, from: string, text: string): Promise<Buffer> {
+  const replacements = new Map<string, string | null>();
+  for (const ref of pluginRootRefs(text)) replacements.set(ref, await resolveRef(ctx, from, ref));
+  const rewritten = rewriteRootRefs(text, (ref) => replacements.get(ref) ?? null);
+  if (usesPluginRoot(rewritten)) ctx.draft.warnings.add(`${from} still mentions \${CLAUDE_PLUGIN_ROOT} where bagcheck could not tell what it points at; check it.`);
+  const file = path.relative(ctx.base, ctx.draft.files.get(from) ?? from);
+  ctx.draft.rewrites.push(...changedLines(text, rewritten).map((c) => ({ file, ...c })));
+  return Buffer.from(rewritten, 'utf8');
+}
+
+/** Copies the files a JavaScript file imports, as long as they keep the same place relative to it. */
+async function followImports(ctx: SkillContext, from: string, text: string): Promise<void> {
+  if (readsOwnFolder(text)) ctx.draft.warnings.add(`${from} reads files next to it (__dirname or import.meta); check that they are copied.`);
+  for (const target of jsImports(from, text)) {
+    let found: string | null = null;
+    for (const candidate of importCandidates(target)) {
+      if ((await lookup(ctx.reader, candidate, ctx.plugin.root)) === 'file') {
+        found = path.normalize(candidate);
+        break;
+      }
+    }
+    if (found === null) {
+      ctx.draft.warnings.add(`${from} imports ${path.relative(path.dirname(from), target)}, which bagcheck could not find in the plugin; check it.`);
+      continue;
+    }
+    if (zoneOf(ctx, found) !== zoneOf(ctx, from)) {
+      throw new Refused(`${from} imports ${found}; one is inside the skill folder and the other is not, so the import would break once copied`);
+    }
+    enqueue(ctx, found);
+  }
+}
+
+async function draftSkill(reader: Reader, plugin: PluginInspection, piece: ListedPiece, target: string, base: string): Promise<Draft> {
+  const skillDir = path.dirname(piece.path);
+  if (path.normalize(skillDir) === path.normalize(plugin.root)) throw new Refused('the skill is the whole plugin folder; install the plugin instead');
+  const draft: Draft = { files: new Map(), out: new Map(), rewrites: [], powers: [], warnings: new Set() };
+  const ctx: SkillContext = { reader, plugin, skillDir, target, base, draft, queue: [] };
+  for (const file of await filesUnder(reader, skillDir)) enqueue(ctx, file);
+  let total = 0;
+  for (let from = ctx.queue.shift(); from !== undefined; from = ctx.queue.shift()) {
+    await refuseSecrets(reader, plugin, from);
+    const raw = await readRaw(reader, from, MAX_PIECE_BYTES);
+    if (raw === null) throw new Refused(`${from} could not be read`);
+    const text = asText(raw.bytes);
+    const script = isScript(from, text) || (raw.mode & 0o111) !== 0;
+    let bytes = raw.bytes;
+    if (text === null && script) draft.warnings.add(`${from} is an executable file that is not text; bagcheck cannot show what it does.`);
+    if (text !== null) {
+      if (script && (usesPluginData(text) || usesPluginRoot(text))) {
+        throw new Refused(`the script ${from} mentions CLAUDE_PLUGIN_ROOT or CLAUDE_PLUGIN_DATA, which are not set outside a plugin`);
+      }
+      if (usesPluginData(text)) draft.warnings.add(`${from} mentions \${CLAUDE_PLUGIN_DATA}, which exists only for an installed plugin; check what it is used for.`);
+      if (from.endsWith('.md')) draft.powers.push(...powersOf(text).map((p) => (from === piece.path ? p : `${path.relative(skillDir, from)}: ${p}`)));
+      if (usesPluginRoot(text)) bytes = await rewriteText(ctx, from, text);
+      if (isJs(from)) await followImports(ctx, from, text);
+      else if (script) draft.warnings.add(`bagcheck follows only JavaScript imports; check that ${from} needs no other files of its plugin.`);
+    }
+    total += bytes.length;
+    if (total > MAX_PIECE_BYTES) throw new Refused(`it is larger than ${MAX_PIECE_BYTES} bytes`);
+    draft.out.set(draft.files.get(from) ?? from, { bytes, mode: raw.mode, script });
+  }
+  return draft;
+}
+
+/** Commands, subagents and rules are one file each, copied as they are. */
+async function draftFile(reader: Reader, plugin: PluginInspection, piece: ListedPiece, target: string): Promise<Draft> {
+  const raw = await readRaw(reader, piece.path, MAX_PIECE_BYTES);
+  if (raw === null) throw new Refused(`${piece.path} could not be read`);
+  const text = asText(raw.bytes) ?? '';
+  for (const ref of pluginRootRefs(text)) {
+    if ((await lookup(reader, path.normalize(path.join(plugin.root, ref)), plugin.root)) !== null) throw new Refused(NO_PLUGIN_FILES);
+  }
+  const warnings = new Set<string>();
+  if (usesPluginRoot(text) || usesPluginData(text)) {
+    warnings.add(`${piece.path} mentions \${CLAUDE_PLUGIN_ROOT} or \${CLAUDE_PLUGIN_DATA}, which are not set outside a plugin; check it.`);
+  }
+  return {
+    files: new Map([[piece.path, target]]),
+    out: new Map([[target, { bytes: raw.bytes, mode: DEFAULT_MODE, script: false }]]),
+    rewrites: [],
+    powers: powersOf(text),
+    warnings,
+  };
+}
+
+/** Where a piece goes; commands, subagents and rules keep their subfolder, which is part of their name. */
+function targetOf(base: string, plugin: PluginInspection, piece: ListedPiece, kind: TakeKind): string {
+  const dir = path.join(base, KIND_DIR[kind]);
+  if (kind === 'skill') return path.join(dir, path.basename(path.dirname(piece.path)));
+  const own = path.join(plugin.root, KIND_DIR[kind]);
+  return path.join(dir, isInside(own, piece.path) ? path.relative(own, piece.path) : path.basename(piece.path));
+}
+
+async function addLicense(reader: Reader, kind: TakeKind, target: string, draft: Draft, license: License): Promise<void> {
+  if (license.file === null) {
+    draft.warnings.add(`No license file was found${license.name === null ? '' : ` (it declares ${license.name})`}; check whether you may copy this piece.`);
+    return;
+  }
+  if (kind !== 'skill') {
+    draft.warnings.add(`${kind === 'agent' ? 'An agent' : `A ${kind}`} is one file, so it is copied without the license text in ${license.file}; keep it if the license asks for it.`);
+    return;
+  }
+  if ([...draft.out.keys()].some((to) => LICENSE_FILES.includes(path.basename(to)))) return;
+  const raw = await readRaw(reader, license.file);
+  if (raw === null) {
+    draft.warnings.add(`The license file ${license.file} could not be copied.`);
+    return;
+  }
+  const to = path.join(target, path.basename(license.file));
+  draft.files.set(license.file, to);
+  draft.out.set(to, { bytes: raw.bytes, mode: DEFAULT_MODE, script: false });
+}
+
+async function packageWarning(reader: Reader, plugin: PluginInspection, draft: Draft): Promise<void> {
+  if (![...draft.files.keys()].some(isJs)) return;
+  const pkg = await readJson(reader, path.join(plugin.root, 'package.json'));
+  const deps = typeof pkg === 'object' && pkg !== null && 'dependencies' in pkg ? pkg.dependencies : null;
+  if (typeof deps === 'object' && deps !== null && Object.keys(deps).length > 0) {
+    draft.warnings.add(`${plugin.name} lists npm dependencies; copied scripts that use them fail until they are installed.`);
+  }
+}
+
+const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+
+interface PieceInput {
+  reader: Reader;
+  plugins: readonly PluginInspection[];
+  base: string;
+  scope: TakeScope;
+  warnings: Set<string>;
+}
+
+async function planPiece(input: PieceInput, spec: PieceSpec): Promise<{ planned: PlannedPiece; contents: Map<string, Buffer> }> {
+  const { reader, base } = input;
+  const { plugin, piece } = find(input.plugins, spec);
+  const target = targetOf(base, plugin, piece, spec.kind);
+  const problem = await writeProblem(base, target, input.scope === 'user');
+  if (problem !== null) throw new Refused(problem.message);
+  const draft = spec.kind === 'skill' ? await draftSkill(reader, plugin, piece, target, base) : await draftFile(reader, plugin, piece, target);
+  const license = await licenseOf(reader, plugin.root);
+  await addLicense(reader, spec.kind, target, draft, license);
+  await packageWarning(reader, plugin, draft);
+  const contents = new Map<string, Buffer>();
+  const files: PlannedFile[] = [...draft.files].map(([from, to]) => {
+    const out = draft.out.get(to);
+    const bytes = out?.bytes ?? Buffer.alloc(0);
+    contents.set(to, bytes);
+    return { from, to, bytes: bytes.length, sha256: sha256(bytes), mode: out?.mode ?? DEFAULT_MODE, script: out?.script ?? false };
+  });
+  draft.warnings.forEach((w) => input.warnings.add(w));
+  return {
+    planned: { spec: spec.text, kind: spec.kind, name: piece.name, plugin: plugin.name, version: plugin.version, license: license.name, target, files, rewrites: draft.rewrites, powers: draft.powers },
+    contents,
+  };
+}
+
+/** What taking the pieces would write, without writing anything. */
+export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
+  const inspection = await inspectPath(opts.candidate);
+  const reader = await createReader(inspection.path);
+  const base = path.join(path.resolve(opts.dir), '.claude');
+  const ledger = path.join(base, LEDGER_FILE);
+  const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, warnings: new Set() };
+  const contents = new Map<string, Buffer>();
+  const ledgerProblem = await writeProblem(base, ledger, opts.scope === 'user');
+  if (ledgerProblem !== null && !ledgerProblem.exists) throw new Error(`the record of taken pieces cannot be written: ${ledgerProblem.message}`);
+  try {
+    await readLedger(ledger);
+  } catch (err) {
+    input.warnings.add(`The record ${ledger} cannot be read (${err instanceof Error ? err.message : 'error'}); --apply will stop until it is fixed.`);
+  }
+  const pieces: PlannedPiece[] = [];
+  const refused: Refusal[] = [];
+  for (const spec of opts.specs.filter((s, i) => opts.specs.findIndex((o) => o.text === s.text) === i)) {
+    try {
+      const { planned, contents: bytes } = await planPiece(input, spec);
+      const clash = pieces.find((p) => p.target === planned.target);
+      if (clash !== undefined) throw new Refused(`it would go to the same place as ${clash.spec}`);
+      pieces.push(planned);
+      bytes.forEach((value, key) => contents.set(key, value));
+    } catch (err) {
+      if (err instanceof Refused) refused.push({ spec: spec.text, reason: err.message });
+      else if (errorCode(err) !== null) refused.push({ spec: spec.text, reason: `a file could not be read or checked (${errorCode(err)})` });
+      else throw err;
+    }
+  }
+  reader.warnings.forEach((w) => input.warnings.add(w));
+  const plan: Omit<TakePlan, 'fingerprint'> = { candidate: inspection.path, scope: opts.scope, base, pieces, refused, ledger, warnings: [...input.warnings] };
+  // The whole plan is hashed: a new file, line, power, refusal or warning gives a new fingerprint.
+  return { plan: { ...plan, fingerprint: sha256(JSON.stringify(plan)) }, contents };
+}
