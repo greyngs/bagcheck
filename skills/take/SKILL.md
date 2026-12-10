@@ -77,5 +77,18 @@ other reason, report the message: it removes what it had written, so nothing is 
 
 Say what was written and where. New skills, commands and subagents may need a new session to appear. Taken
 pieces do not update with the plugin; the record keeps where each came from and its file hashes for a later
-review. Never edit settings, hooks, MCP configuration or any other file yourself as part of this. A server
+review, and for an undo.
+
+## Undo
+
+If the user wants a taken piece gone, run the same steps with `--undo` and no folder:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/dist/bagcheck.mjs" take --undo --piece '<spec>' --to '<user|folder>'
+```
+
+Show what it would remove (files, a server, hook groups) and what it refused: it refuses a piece the user
+changed since it was taken, so their edits are never lost; say that they can remove it by hand. Ask, and only
+after a yes run it with `--apply <fingerprint>`, as above. A server added for every project with `claude mcp
+add-json` is not in the record: tell the user `claude mcp remove --scope user <name>` removes it. Never edit settings, hooks, MCP configuration or any other file yourself as part of this. A server
 added to `.mcp.json` needs the variables it reads set in the user's environment before it works.

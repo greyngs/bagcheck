@@ -72,7 +72,7 @@ export async function configEdit(original: ConfigFile, edited: ConfigFile, adds:
   const before = original.bytes === null ? null : sha256(original.bytes);
   const reformats = original.bytes !== null && !original.bytes.equals(configBytes(original.data));
   return {
-    edit: { file: original.file, before, after: sha256(bytes), backup: before === null ? null : await freeBackup(original.file, before), adds: [...adds], reformats },
+    edit: { file: original.file, before, after: sha256(bytes), backup: before === null ? null : await freeBackup(original.file, before), changes: [...adds], reformats },
     bytes,
   };
 }

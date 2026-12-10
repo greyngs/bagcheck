@@ -53,7 +53,8 @@ speaks about. See the memory note on similar projects (loadout tools, plugvet).
   never overwriting them; MCP servers are added to a project's `.mcp.json`, after a backup, never changing an
   existing entry; a plugin's hooks are added to `settings.local.json` (project) or `~/.claude/settings.json`
   (user) the same way, with their scripts copied. For every project it prints the `claude mcp` command instead
-  of writing `~/.claude.json`. `view` and `plan` write one new file of their own.
+  of writing `~/.claude.json`. `take --undo --apply` removes what a take wrote, only where it is unchanged.
+  `view` and `plan` write one new file of their own.
 - `review` counts calls in the sessions Claude Code keeps; it stores names and counts, never conversation text.
 - Everything read is untrusted data; secrets are kept as names only.
 - Token figures are estimates and must say so.

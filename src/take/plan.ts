@@ -23,17 +23,16 @@ import { draftHooks, HOOKS_DIR, withHooks } from './hooks.ts';
 import { serverEntry, userCommand, withServer } from './mcp.ts';
 import { powersOf } from './powers.ts';
 import { filesUnder, FORBIDDEN_REF, LICENSE_FILES, licenseOf, lookup, MAX_PIECE_BYTES, MAX_PIECE_FILES, Refused, refuseSecrets, sha256, type License } from './source.ts';
-import { isInside, writeProblem } from './target.ts';
+import { isInside, LEDGER_FILE, SETTINGS_FILE, writeProblem } from './target.ts';
 import { TAKE_KINDS, type BuiltPlan, type ConfigEdit, type FileKind, type PieceSpec, type PlannedFile, type PlannedPiece, type Refusal, type Rewrite, type TakePlan, type TakeScope } from './types.ts';
 
 export { MAX_PIECE_BYTES, MAX_PIECE_FILES } from './source.ts';
-export const LEDGER_FILE = path.join('bagcheck', 'taken.json');
+export { LEDGER_FILE, SETTINGS_FILE } from './target.ts';
 const KIND_DIR: Record<FileKind, string> = { skill: 'skills', command: 'commands', agent: 'agents', rule: 'rules' };
 // Plain names only: a spec ends up in a shell command, so no quotes, `$`, `;`, backticks or spaces.
 // The name may not start with `-`, so it is never read as an option of a printed command.
 const SPEC = /^(?:([\w.@+-]+)\/)?(skill|command|agent|rule|mcp):([\w.@+][\w.@+:-]*)$/;
 const HOOKS_SPEC = /^(?:([\w.@+-]+)\/)?hooks$/;
-const SETTINGS_FILE = { user: 'settings.json', project: 'settings.local.json' } as const;
 const DEFAULT_MODE = 0o644;
 const NO_PLUGIN_FILES =
   'it needs files from its plugin (${CLAUDE_PLUGIN_ROOT}), and outside a plugin a command, subagent or rule has no way to point at them. Install the plugin instead.';

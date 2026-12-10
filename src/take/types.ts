@@ -90,8 +90,8 @@ export interface ConfigEdit {
   after: string;
   /** A copy of the old file, made before it is replaced; null when the file is new. */
   backup: string | null;
-  /** What is added, in words (`server ctx`, `hooks of kit`). */
-  adds: string[];
+  /** What changes, in words (`server ctx`, `hooks of kit`; for an undo, what is removed). */
+  changes: string[];
   /** True when the rewrite also changes the file's spacing (its entries stay the same). */
   reformats: boolean;
 }

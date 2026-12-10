@@ -112,6 +112,22 @@ the same one, so nothing can change between what you saw and what is written. `-
 Each taken piece is recorded in `bagcheck/taken.json` (under `~/.claude` or the project's `.claude`): its plugin,
 version, license, and the hash of every file written. If a write fails, what was written is removed again.
 
+### Undo
+
+```bash
+node src/cli.ts take --undo --piece skill:notes --piece kit/hooks --piece mcp:ctx --to ~/code/app
+node src/cli.ts take --undo --piece skill:notes --to ~/code/app --apply <fingerprint>
+```
+
+It reads the record, not the plugin, and plans first, the same way. It removes only what bagcheck wrote and is
+still as it wrote it: a file you changed, or a server you edited, makes it refuse that piece, and you remove it
+yourself. It never touches a file outside the piece folders of the target `.claude` or behind a link, nor a config file other than the project's
+`.mcp.json` and the settings file it took hooks into, whatever the record says (a cloned project could ship a
+record). Config files are backed up again before entries are taken out; the `.bak` copies are left. Files are
+first moved aside and only deleted once the config files and the record are written, so a failure puts
+everything back. A server added for every project with `claude mcp add-json` is not in the record: remove it with
+`claude mcp remove --scope user <name>`.
+
 ## Review your own setup
 
 ```bash

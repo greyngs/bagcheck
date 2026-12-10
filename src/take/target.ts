@@ -3,6 +3,10 @@ import path from 'node:path';
 import { errorCode } from '../inspect/fs-safe.ts';
 
 const MISSING = new Set(['ENOENT', 'ENOTDIR']);
+/** The record of taken pieces, under the target `.claude`. */
+export const LEDGER_FILE = path.join('bagcheck', 'taken.json');
+/** The settings file hooks are taken into, by scope. */
+export const SETTINGS_FILE = { user: 'settings.json', project: 'settings.local.json' } as const;
 
 export const isInside = (parent: string, child: string): boolean => {
   const rel = path.relative(parent, child);

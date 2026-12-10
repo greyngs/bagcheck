@@ -1,18 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, rm, rmdir } from 'node:fs/promises';
+import { open, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { errorCode } from '../inspect/fs-safe.ts';
-import { configProblem, MAX_CONFIG_BYTES } from './config.ts';
 import { sha256 } from './source.ts';
 import { isInside, makeDirs, writeProblem } from './target.ts';
-import type { BuiltPlan, ConfigEdit } from './types.ts';
+import type { BuiltPlan } from './types.ts';
+import { createFile, editConfig, FILE_MODE, READ_FLAGS, removeCreated, restore, rollbackError, type Created, type Replaced } from './write.ts';
 
 const LEDGER_MAX_BYTES = 5_000_000;
-// Never through a link, never blocking on a FIFO planted where the record should be.
-const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-const FILE_MODE = 0o644;
 const SCRIPT_MODE = 0o755;
 
 const LedgerEntry = z.object({
@@ -27,11 +23,17 @@ const LedgerEntry = z.object({
   files: z.array(z.object({ path: z.string(), sha256: z.string() })),
   /** For an MCP server: the config file it was added to, the entry's hash, and the copy of the file before. */
   server: z.object({ file: z.string(), name: z.string(), sha256: z.string(), backup: z.string().nullable() }).optional(),
-  /** For hooks: the settings file they were added to, the events, the groups' hash, and the copy of the file before. */
-  hooks: z.object({ file: z.string(), events: z.array(z.string()), sha256: z.string(), backup: z.string().nullable() }).optional(),
+  /** For hooks: the settings file they were added to, each group's event and hash, and the copy of the file before. */
+  hooks: z
+    .object({ file: z.string(), events: z.array(z.string()), groups: z.array(z.object({ event: z.string(), sha256: z.string() })), backup: z.string().nullable() })
+    .optional(),
 });
 const Ledger = z.object({ version: z.literal(1), pieces: z.array(LedgerEntry) });
 export type Ledger = z.infer<typeof Ledger>;
+export type LedgerEntry = z.infer<typeof LedgerEntry>;
+
+/** The hash a config entry is recorded and found by: of its JSON, as written. */
+export const entryHash = (value: unknown): string => sha256(JSON.stringify(value));
 
 /** The record of pieces taken so far, or an empty one. A record that cannot be read stops the change. */
 export async function readLedger(file: string): Promise<Ledger> {
@@ -76,122 +78,30 @@ function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
     target: p.target,
     takenAt: now.toISOString(),
     files: p.files.map((f) => ({ path: f.to, sha256: f.sha256 })),
-    ...(p.server === undefined || p.server.file === null ? {} : { server: { file: p.server.file, name: p.server.name, sha256: sha256(JSON.stringify(p.server.config)), backup: backupOf(p.server.file) } }),
+    ...(p.server === undefined || p.server.file === null ? {} : { server: { file: p.server.file, name: p.server.name, sha256: entryHash(p.server.config), backup: backupOf(p.server.file) } }),
     ...(p.hooks === undefined
       ? {}
-      : { hooks: { file: p.hooks.file, events: [...new Set(p.hooks.groups.map((g) => g.event))], sha256: sha256(JSON.stringify(p.hooks.groups)), backup: backupOf(p.hooks.file) } }),
+      : {
+          hooks: {
+            file: p.hooks.file,
+            events: [...new Set(p.hooks.groups.map((g) => g.event))],
+            groups: p.hooks.groups.map((g) => ({ event: g.event, sha256: entryHash(g.config) })),
+            backup: backupOf(p.hooks.file),
+          },
+        }),
   }));
 }
 
-/** What one apply has created so far, so a failure can remove exactly that and nothing else. */
-interface Created {
-  files: string[];
-  dirs: string[];
-}
-
-/**
- * Creates a new file (never an existing one, never through a link) and records it as soon as it exists. With
- * `exactMode` the mode is set as given, past the umask, so a replaced file keeps the mode it had.
- */
-async function createFile(file: string, bytes: Buffer | string, mode: number, created: Created, exactMode = false): Promise<void> {
-  const handle = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
-  created.files.push(file);
-  try {
-    if (exactMode) await handle.chmod(mode);
-    await handle.writeFile(bytes);
-  } finally {
-    await handle.close();
-  }
-}
-
-/** A config file this call replaced, with what it held before (null: it did not exist) and the hash it wrote. */
-interface Replaced {
-  file: string;
-  bytes: Buffer | null;
-  mode: number;
-  written: string;
-}
-
-const BACKUP_MODE = 0o600;
-
-/** The bytes and mode of a file as it is now, never through a link; null when it does not exist. */
-async function current(file: string): Promise<{ bytes: Buffer; mode: number } | null> {
-  let handle;
-  try {
-    handle = await open(file, READ_FLAGS);
-  } catch (err) {
-    if (errorCode(err) === 'ENOENT') return null;
-    throw err;
-  }
-  try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) throw new Error(`${file} is not a small regular file`);
-    return { bytes: await handle.readFile(), mode: info.mode & 0o777 };
-  } finally {
-    await handle.close();
-  }
-}
-
-/** Puts a file in place by writing a new file next to it and renaming it over, so it is never half written. */
-async function replace(file: string, bytes: Buffer, mode: number, created: Created): Promise<void> {
+/** Replaces the record with `ledger`, through a new file renamed over it, so it is never half written. */
+export async function writeLedger(base: string, file: string, ledger: Ledger, allowBaseLink: boolean, created: Created): Promise<void> {
   const temp = `${file}.${randomUUID()}.tmp`;
-  await createFile(temp, bytes, mode, created, true);
+  const problem = await writeProblem(base, temp, allowBaseLink);
+  if (problem !== null) throw new Error(problem.message);
+  await makeDirs(base, path.dirname(file), created.dirs);
+  await createFile(temp, `${JSON.stringify(ledger, null, 2)}\n`, 0o600, created);
+  // Renaming replaces the record (or a link in its place) without writing through it.
   await rename(temp, file);
   created.files.splice(created.files.indexOf(temp), 1);
-}
-
-/**
- * Adds the planned entries to a config file: only if the file is still the one planned, after keeping a copy of it.
- * Records the old content first, so a later failure can put it back.
- */
-async function editConfig(edit: ConfigEdit, bytes: Buffer, created: Created, replaced: Replaced[]): Promise<void> {
-  const problem = await configProblem(edit.file);
-  if (problem !== null) throw new Error(problem);
-  const now = await current(edit.file);
-  if ((now === null ? null : sha256(now.bytes)) !== edit.before) throw new Error(`${edit.file} changed since the plan; run it again without --apply and check it`);
-  // The copy may hold the user's own secrets and sits in the project, so only its owner can read it.
-  if (now !== null && edit.backup !== null) await createFile(edit.backup, now.bytes, BACKUP_MODE, created, true);
-  const mode = now?.mode ?? FILE_MODE;
-  await replace(edit.file, bytes, mode, created);
-  replaced.push({ file: edit.file, bytes: now?.bytes ?? null, mode, written: edit.after });
-}
-
-/**
- * Puts back the config files this call replaced; returns those it could not. A file that no longer holds what this
- * call wrote was changed by someone else meanwhile, and is left as it is.
- */
-async function restore(replaced: readonly Replaced[], created: Created): Promise<string[]> {
-  const left: string[] = [];
-  for (const r of [...replaced].reverse()) {
-    try {
-      const now = await current(r.file);
-      if (now === null || sha256(now.bytes) !== r.written) {
-        left.push(r.file);
-        continue;
-      }
-      if (r.bytes === null) await rm(r.file, { force: true });
-      else await replace(r.file, r.bytes, r.mode, created);
-    } catch {
-      left.push(r.file);
-    }
-  }
-  return left;
-}
-
-/** Removes what this call created; returns the files it could not remove. */
-async function undo(created: Created): Promise<string[]> {
-  // Every removal is tried even if one fails, so one odd file does not leave the rest behind.
-  const removed = await Promise.allSettled(created.files.map((f) => rm(f, { force: true })));
-  const left = created.files.filter((_, i) => removed[i]?.status === 'rejected');
-  // Deepest first, and only if empty: a folder someone else wrote into meanwhile is left alone.
-  for (const dir of [...created.dirs].reverse()) {
-    try {
-      await rmdir(dir);
-    } catch {
-      // Not empty or already gone: leave it.
-    }
-  }
-  return left;
 }
 
 export interface Applied {
@@ -232,26 +142,13 @@ export async function applyPlan(built: BuiltPlan, now: Date): Promise<Applied> {
       }
       await editConfig(edit, bytes, created, replaced);
     }
-    const temp = `${plan.ledger}.${randomUUID()}.tmp`;
-    const problem = await writeProblem(plan.base, temp, allowBaseLink);
-    if (problem !== null) throw new Error(problem.message);
-    await makeDirs(plan.base, path.dirname(plan.ledger), created.dirs);
-    await createFile(temp, `${JSON.stringify({ version: 1, pieces: [...ledger.pieces, ...entriesOf(built, now)] }, null, 2)}\n`, 0o600, created);
-    // Renaming replaces the record (or a link in its place) without writing through it.
-    await rename(temp, plan.ledger);
-    created.files.splice(created.files.indexOf(temp), 1);
+    await writeLedger(plan.base, plan.ledger, { version: 1, pieces: [...ledger.pieces, ...entriesOf(built, now)] }, allowBaseLink, created);
   } catch (err) {
     const notRestored = await restore(replaced, created);
     // A backup of a file that could not be put back is kept: it is the only copy of what was there.
     const keep = new Set(plan.configEdits.filter((e) => notRestored.includes(e.file)).flatMap((e) => (e.backup === null ? [] : [e.backup])));
-    const left = await undo({ files: created.files.filter((f) => !keep.has(f)), dirs: created.dirs });
-    if (left.length === 0 && notRestored.length === 0) throw err;
-    const reason = err instanceof Error ? err.message : String(err);
-    const parts = [
-      left.length > 0 ? `These files could not be removed again: ${left.join(', ')}` : '',
-      notRestored.length > 0 ? `These config files were not put back (they could not be, or changed meanwhile); their old content is in the .bak file next to them, if they had one: ${notRestored.join(', ')}` : '',
-    ].filter((x) => x !== '');
-    throw new Error(`${reason}. ${parts.join('. ')}`, { cause: err });
+    const left = await removeCreated({ files: created.files.filter((f) => !keep.has(f)), dirs: created.dirs });
+    throw rollbackError(err, left, notRestored);
   }
   return { created: created.files, edited: replaced.map((r) => r.file) };
 }

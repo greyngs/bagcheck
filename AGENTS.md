@@ -49,6 +49,12 @@ sum it up.
    the command or the scripts it runs), `CLAUDE_PLUGIN_DATA`, scripts reading `CLAUDE_PLUGIN_ROOT`, key-like text,
    unknown events, types and keys per hook type, and hook files outside the plugin folder are refused. Nothing under the target `.claude` may be a link; the check runs before each write, but Node has no
    `openat`, so a second local process swapping a folder between check and write is an accepted gap.
+   `take --undo` (`src/take/undo.ts`) plans from the record and removes only files that are plain absolute paths
+   below a piece folder (`skills/`, `commands/`, `agents/`, `rules/`, `hooks/`) of the target `.claude`, with no link
+   on the way (checked again before each move, and the moved file hashed again), that still hash as recorded, and entries (a server, hook groups by their hash) from the two config files take would
+   have written, never from a path the record names otherwise: the record is a file in the project, so a cloned
+   one is untrusted. Files are moved aside, config files edited (with a backup), the record rewritten, and only
+   then the moved files deleted; any failure before that puts them back. Shared writes are in `src/take/write.ts`.
 5. **Plan and review** (first version): `bagcheck review` reads the user's own setup (`src/review/`) and says
    where each piece belongs: the base (`~/.claude`) when every project uses it, a profile (the projects of its
    stacks, or that called it) or none. Uses come from the sessions Claude Code keeps (`usage.ts`: only lines with
@@ -66,6 +72,7 @@ sum it up.
    happens only in phase 4 (`take --apply`), through Claude, after showing the exact change and getting a yes.
    Besides new files, it may add entries to a project's `.mcp.json` and hooks to `settings.local.json` or
    `~/.claude/settings.json` (keeping a backup, never changing an existing entry); it never writes `~/.claude.json`.
+   `take --undo --apply` removes what a take wrote, only where it is still as written, after the same plan and yes.
 2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
    becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
    symlinks outside the inspected folder and files over 1 MB.

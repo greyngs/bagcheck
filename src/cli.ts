@@ -9,12 +9,13 @@ import { renderFit } from './report/fit-text.ts';
 import { renderFitHtml } from './report/html.ts';
 import { renderReviewHtml } from './report/review-html.ts';
 import { renderReview } from './report/review-text.ts';
-import { renderTakePlan } from './report/take-text.ts';
+import { renderTakePlan, renderUndoPlan } from './report/take-text.ts';
 import { reviewSetup } from './review/review.ts';
 import { setupFile } from './review/setup-json.ts';
 import { applyPlan } from './take/apply.ts';
 import { buildPlan, parseSpec } from './take/plan.ts';
 import type { PieceSpec } from './take/types.ts';
+import { applyUndo, buildUndo } from './take/undo.ts';
 import { clean, plural, renderInspection, safeJson } from './report/text.ts';
 
 const USAGE = `bagcheck: inspect a Claude Code plugin before you install it
@@ -28,6 +29,8 @@ Usage:
   bagcheck take <folder> --piece <[plugin/]kind:name>... --to <user|dir> [--json] [--apply <fingerprint>]
                                        (--to user is ~/.claude; for a folder named user, write ./user)
                                        Show what copying these pieces would write; with --apply, write it
+  bagcheck take --undo --piece <[plugin/]kind:name>... --to <user|dir> [--json] [--apply <fingerprint>]
+                                       Show what undoing taken pieces would remove; with --apply, remove it
   bagcheck review [--project <dir>]... [--json | --html [--out <file.html>]]
                                        Review your own setup: where each piece belongs, unused and repeated pieces;
                                        --html writes it as one page
@@ -36,7 +39,7 @@ Usage:
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
-into your setup, and only the files its plan showed; view, review --html and plan write one new file of their own.
+into your setup (or, with --undo, removes what it took and is still as it wrote it), and only what its plan showed; view, review --html and plan write one new file of their own.
 fit, view, review and plan find your projects in Claude Code's history unless --project is given.
 review and plan count uses from the sessions Claude Code keeps: names and counts only, never the text.`;
 
@@ -223,7 +226,9 @@ async function runReview(rest: readonly string[], cwd: string, home: string, com
 }
 
 export interface TakeArgs {
-  target: string;
+  /** The folder to take from; null for --undo. */
+  target: string | null;
+  undo: boolean;
   specs: PieceSpec[];
   /** 'user', or a project folder. */
   to: string;
@@ -239,10 +244,12 @@ export function parseTakeArgs(rest: readonly string[]): TakeArgs | { error: stri
   let to: string | null = null;
   let apply: string | null = null;
   let json = false;
+  let undo = false;
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i] ?? '';
-    if (arg === '--json') {
-      json = true;
+    if (arg === '--json' || arg === '--undo') {
+      if (arg === '--json') json = true;
+      else undo = true;
       continue;
     }
     if (!['--piece', '--to', '--apply'].includes(arg)) {
@@ -266,21 +273,47 @@ export function parseTakeArgs(rest: readonly string[]): TakeArgs | { error: stri
       apply = value;
     }
   }
-  if (targets.length !== 1 || targets[0] === undefined) return { error: 'Give one folder to take pieces from.' };
+  if (undo && targets.length > 0) return { error: 'take --undo reads what was taken from the record; give no folder.' };
+  if (!undo && (targets.length !== 1 || targets[0] === undefined)) return { error: 'Give one folder to take pieces from.' };
   if (specs.length === 0) return { error: 'Name at least one --piece, such as --piece skill:notes.' };
   if (to === null) return { error: 'Say where with --to user (every project) or --to <project folder>.' };
-  return { target: targets[0], specs, to, json, apply };
+  return { target: targets[0] ?? null, undo, specs, to, json, apply };
+}
+
+async function runUndo(args: TakeArgs, scope: 'user' | 'project', dir: string): Promise<CliResult> {
+  let built;
+  try {
+    built = await buildUndo({ specs: args.specs, scope, dir });
+  } catch (err) {
+    return fail(1, `Could not plan: ${message(err)}`);
+  }
+  const shown = args.json ? safeJson(built.plan) : renderUndoPlan(built.plan);
+  if (args.apply === null) return { code: 0, stdout: shown, stderr: '' };
+  if (args.apply !== built.plan.fingerprint) {
+    return fail(1, 'The plan is not the one you saw: the files, the record or the settings changed. Run it again without --apply and check it.');
+  }
+  if (built.plan.pieces.length === 0) return fail(1, 'Nothing to undo.');
+  try {
+    const { removed, edited, leftover } = await applyUndo(built);
+    const skipped = built.plan.refused.length > 0 ? ` ${built.plan.refused.length} not undone, as the plan said.` : '';
+    const entries = edited.length > 0 ? ` Took entries out of ${edited.map(clean).join(', ')}.` : '';
+    const left = leftover.length > 0 ? ` The removed files could not be deleted from ${leftover.map(clean).join(', ')}; delete that folder yourself.` : '';
+    return { code: 0, stdout: `Removed ${plural(removed.length, 'file')} and updated ${clean(built.plan.ledger)}.${entries}${skipped}${left}`, stderr: '' };
+  } catch (err) {
+    return fail(1, `Nothing was undone: ${message(err)}`);
+  }
 }
 
 async function runTake(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
   const args = parseTakeArgs(rest);
   if ('error' in args) return fail(2, args.error);
-  const candidate = path.resolve(cwd, args.target);
-  if (!(await isDirectory(candidate))) return fail(1, `Not a folder: ${candidate}`);
   const scope = args.to === 'user' ? 'user' : 'project';
   const dir = scope === 'user' ? home : path.resolve(cwd, args.to);
   const mustExist = scope === 'user' ? path.join(home, '.claude') : dir;
   if (!(await isDirectory(mustExist))) return fail(1, `Not a folder: ${mustExist}`);
+  if (args.target === null) return runUndo(args, scope, dir);
+  const candidate = path.resolve(cwd, args.target);
+  if (!(await isDirectory(candidate))) return fail(1, `Not a folder: ${candidate}`);
   let built;
   try {
     built = await buildPlan({ candidate, specs: args.specs, scope, dir });

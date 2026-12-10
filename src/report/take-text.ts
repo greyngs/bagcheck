@@ -1,4 +1,5 @@
 import type { PlannedPiece, TakePlan } from '../take/types.ts';
+import type { UndoPlan } from '../take/undo.ts';
 import { clean, cleanUpTo, num, plural, safeJson } from './text.ts';
 
 const MAX_FILES_SHOWN = 200;
@@ -102,7 +103,7 @@ export function renderTakePlan(plan: TakePlan): string {
   }
   for (const e of plan.configEdits) {
     lines.push(
-      `${e.before === null ? 'New file' : 'Edited file'}: ${clean(e.file)}, adding ${e.adds.map(clean).join(', ')}; nothing already in it is changed or removed.`,
+      `${e.before === null ? 'New file' : 'Edited file'}: ${clean(e.file)}, adding ${e.changes.map(clean).join(', ')}; nothing already in it is changed or removed.`,
       ...(e.backup === null ? [] : [`  The file as it is now is kept first as ${clean(e.backup)} (readable only by you; do not commit it); --apply stops if the file changes before then.`]),
       ...(e.reformats ? ['  It is written back as bagcheck formats JSON, so its spacing and escapes may change; duplicate keys or very large numbers in it would not survive. The backup keeps the original.'] : []),
       `  ${configNote(e.file)}`,
@@ -122,6 +123,47 @@ export function renderTakePlan(plan: TakePlan): string {
     `The record of taken pieces is updated: ${clean(plan.ledger)}`,
     `Fingerprint: ${plan.fingerprint}`,
     'To write exactly this, run the same command with --apply and this fingerprint.',
+  );
+  return lines.join('\n');
+}
+
+/** The undo plan in words: every file that would be removed and every config entry taken out. Nothing is removed. */
+export function renderUndoPlan(plan: UndoPlan): string {
+  const lines = [
+    `Plan to undo pieces taken into ${clean(plan.base)} (${plan.scope === 'user' ? 'every project' : 'this project only'})`,
+    'Nothing has been removed. Only files and entries still as bagcheck wrote them are removed.',
+    '',
+  ];
+  for (const piece of plan.pieces) {
+    lines.push(`${piece.kind === 'hooks' ? 'Hooks' : `${piece.kind} ${clean(piece.name)}`} from ${clean(piece.plugin)}`);
+    for (const f of piece.remove.slice(0, MAX_FILES_SHOWN)) lines.push(`  - ${clean(f.path)}`);
+    if (piece.remove.length > MAX_FILES_SHOWN) lines.push(`  …and ${plural(piece.remove.length - MAX_FILES_SHOWN, 'more file')} (see --json)`);
+    for (const f of piece.gone) lines.push(`  (already gone: ${clean(f)})`);
+    for (const e of piece.entries) lines.push(`  - ${clean(e)}`);
+    lines.push('');
+  }
+  if (plan.refused.length > 0) {
+    lines.push('Not undone');
+    for (const r of plan.refused) lines.push(`  - ${clean(r.spec)}: ${clean(r.reason)}`);
+    lines.push('');
+  }
+  for (const e of plan.configEdits) {
+    lines.push(
+      `Edited file: ${clean(e.file)}, to ${e.changes.map(clean).join(', ')}; nothing else in it is changed.`,
+      ...(e.backup === null ? [] : [`  The file as it is now is kept first as ${clean(e.backup)} (readable only by you; do not commit it); --apply stops if the file changes before then.`]),
+      ...(e.reformats ? ['  It is written back as bagcheck formats JSON, so its spacing and escapes may change. The backup keeps the original.'] : []),
+      '',
+    );
+  }
+  if (plan.warnings.length > 0) lines.push('Check', ...plan.warnings.map((w) => `  - ${clean(w)}`), '');
+  if (plan.pieces.length === 0) {
+    lines.push('Nothing to undo.');
+    return lines.join('\n').trimEnd();
+  }
+  lines.push(
+    `The record of taken pieces is updated: ${clean(plan.ledger)}`,
+    `Fingerprint: ${plan.fingerprint}`,
+    'To remove exactly this, run the same command with --apply and this fingerprint.',
   );
   return lines.join('\n');
 }
