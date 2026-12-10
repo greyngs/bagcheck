@@ -39,8 +39,9 @@ speaks about. See the memory note on similar projects (loadout tools, plugvet).
 
 ## Operating Context
 
-- Run from a terminal (`bagcheck inspect | fit | view | take <folder>`, `bagcheck review | plan`) or from Claude
-  Code through the `/bagcheck:check`, `/bagcheck:take` and `/bagcheck:review` skills, which run the CLI and have
+- Run from a terminal (`bagcheck inspect | fit | view | take <folder>`, `bagcheck review | plan | move | pack |
+  unpack | rules`) or from Claude Code through the `/bagcheck:check`, `/bagcheck:take`, `/bagcheck:review` and
+  `/bagcheck:rules` skills, which run the CLI and have
   Claude judge the evidence.
 - Inputs are folders on disk: a plugin, a marketplace Claude Code already downloaded
   (`~/.claude/plugins/marketplaces/`), or a cloned repository.
@@ -56,7 +57,8 @@ speaks about. See the memory note on similar projects (loadout tools, plugvet).
   of writing `~/.claude.json`. `take --undo --apply` removes what a take wrote, only where it is unchanged.
   `move --apply` copies pieces of `~/.claude` into projects and sets the originals aside (never deleted);
   `move --undo --apply` puts them back.
-  `unpack --apply` recreates a bundle's pieces through take. `view`, `plan` and `pack` write new files of their
+  `unpack --apply` recreates a bundle's pieces through take, and a hook drafted by `rules --draft` is added
+  through take too. `view`, `plan` and `pack` write new files of their
   own.
 - `review` counts calls in the sessions Claude Code keeps; it stores names and counts, never conversation text.
 - Everything read is untrusted data; secrets are kept as names only.

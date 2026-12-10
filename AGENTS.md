@@ -83,6 +83,16 @@ sum it up.
    not trusted. It prints the plugin commands for the user, each source next to its keys, with a trust warning. `review --html` writes the
    review as one leaflet page (`src/report/review-html.ts`), with the same rules as phase 3's page.
 
+6. **Rules into hooks** (first version): `bagcheck rules` (`src/rules/`) reads the user's and projects'
+   instructions and lists lines that forbid something one of the fixed checks in `src/rules/checks.ts` can see
+   before a tool runs (Bash command, text written to a file, the file's path). `rules --draft` writes a new
+   folder holding a plugin, `rule-guards`, with one `PreToolUse` hook; its script is built only from those checks,
+   with the rule line as a quoted reason, so a rule file never puts code into a hook. It is added only through
+   `take` (plan, yes, fingerprint, undo). `/bagcheck:rules` judges the matches and asks.
+   The guard is a guard rail, not a boundary: patterns are bounded and text over 64 KB gets `ask`, so no input
+   can time it out; `deny` wins over `ask`; a call it cannot parse goes through. Only the user's own rule lines
+   are quoted as reasons (cleaned of control and bidi characters); a project's, which may be cloned, never are.
+
 ## Rules that must not break
 
 1. **Read only.** Never install, start a server, run a hook or an install script. Writing to the user's config

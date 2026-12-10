@@ -174,14 +174,32 @@ each profile goes to the project you name with `--profile`, and the others are l
 installed: the plan prints the `claude plugin marketplace add` and `claude plugin install` commands for you to
 run. MCP servers are listed by name only, since their settings may hold secrets.
 
+## Turn rules into hooks
+
+```bash
+node src/cli.ts rules                                   # rules of yours a hook could check
+node src/cli.ts rules --draft git-commit --draft ts-any # write that hook as a small plugin folder
+node src/cli.ts take <that folder> --piece hooks --to user
+```
+
+A rule in CLAUDE.md is advice that the model may skip; a hook runs every time. `rules` reads your CLAUDE.md
+files and rules (yours and your projects') and lists the lines that forbid something a hook can see before a
+tool runs: a git commit or push, a forced push, `git reset --hard`, `rm -rf`, a new dependency, piping a
+download into a shell, `sudo`, `console.log` or `any` or `@ts-ignore` in written code, writing a `.env` file.
+Word matching finds them; `/bagcheck:rules` has Claude judge which really are rules against that. `--draft`
+writes a folder with one `PreToolUse` hook built only from bagcheck's fixed checks (never from your text, which is
+only quoted as the reason): it asks you, or stops the call, and lets everything else through. It is added with
+`take`, so you see the plan and the settings entry first, and `take --undo --piece rule-guards/hooks` removes it.
+
 ## Inside Claude Code
 
-The folder is also a Claude Code plugin with three skills. `/bagcheck:check` runs `fit --json`, reads the
+The folder is also a Claude Code plugin with four skills. `/bagcheck:check` runs `fit --json`, reads the
 result as data, judges which rule topics are real clashes, and recommends: install all of it, take some
 pieces, or skip it. It never installs or changes anything. `/bagcheck:take` shows the plan for the pieces you
 choose and applies it only after your yes. `/bagcheck:review` runs `review --json`, checks what word matching
 gets wrong, and recommends what to move, what to drop and which duplicates to resolve; after your yes it moves
-the pieces you agree to with `bagcheck move`.
+the pieces you agree to with `bagcheck move`. `/bagcheck:rules` finds rules a hook could enforce, says which
+ones really should be, and adds the hook for those after your yes.
 
 Install it from its marketplace, in a Claude Code session:
 

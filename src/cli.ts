@@ -11,6 +11,10 @@ import { renderReviewHtml } from './report/review-html.ts';
 import { renderReview } from './report/review-text.ts';
 import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
+import { renderRules } from './report/rules-text.ts';
+import { CHECKS } from './rules/checks.ts';
+import { writeDraft } from './rules/draft.ts';
+import { findRules } from './rules/find.ts';
 import { writePack } from './pack/pack.ts';
 import { applyUnpack, buildUnpack } from './pack/unpack.ts';
 import { renderTakePlan, renderUndoPlan } from './report/take-text.ts';
@@ -52,12 +56,16 @@ Usage:
                                        recreate them on another machine
   bagcheck unpack <bundle> [--profile <name>=<project>]... [--json] [--apply <fingerprint>]
                                        Show what recreating a bundle would write; with --apply, write it
+  bagcheck rules [--project <dir>]... [--json]
+                                       Find rules of yours that a hook could enforce before a tool runs
+  bagcheck rules --draft <check>... [--project <dir>]... [--out <new folder>]
+                                       Write a hook for those checks as a plugin folder, to take with --piece hooks
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
 into your setup (or, with --undo, removes what it took and is still as it wrote it), and move --apply sets pieces
 aside and copies them, never deleting; both do only what their plan showed; unpack --apply writes a bundle's pieces the same way take does. view,
-review --html, plan and pack write new files of their own.
+review --html, plan, pack and rules --draft write new files of their own.
 fit, view, review and plan find your projects in Claude Code's history unless --project is given.
 review and plan count uses from the sessions Claude Code keeps: names and counts only, never the text.`;
 
@@ -509,6 +517,51 @@ async function runUnpack(rest: readonly string[], cwd: string, home: string): Pr
   }
 }
 
+export function parseRulesArgs(rest: readonly string[]): { projects: string[] | null; json: boolean; draft: string[]; out: string | null } | { error: string } {
+  const projects: string[] = [];
+  const draft: string[] = [];
+  let json = false;
+  let out: string | null = null;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? '';
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (!['--project', '--draft', '--out'].includes(arg)) return { error: arg.startsWith('--') ? `Unknown option for rules: ${arg}` : 'rules reads your own setup; it takes no folder (use --project).' };
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
+    i += 1;
+    if (arg === '--project') projects.push(value);
+    else if (arg === '--draft') draft.push(value);
+    else if (out !== null) return { error: 'Give --out once.' };
+    else out = value;
+  }
+  const unknown = draft.find((id) => !CHECKS.some((c) => c.id === id));
+  if (unknown !== undefined) return { error: `No check named ${unknown}; the checks are ${CHECKS.map((c) => c.id).join(', ')}.` };
+  if (out !== null && draft.length === 0) return { error: '--out goes with --draft.' };
+  if (json && draft.length > 0) return { error: '--json goes without --draft.' };
+  return { projects: projects.length > 0 ? projects : null, json, draft, out };
+}
+
+async function runRules(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseRulesArgs(rest);
+  if ('error' in args) return fail(2, args.error);
+  try {
+    const report = await findRules({ home, cwd, projects: args.projects });
+    if (args.draft.length === 0) return { code: 0, stdout: args.json ? safeJson(report) : renderRules(report), stderr: '' };
+    const folder = await writeDraft(args.draft, report.matches, args.out === null ? null : path.resolve(cwd, args.out));
+    return {
+      code: 0,
+      stdout: `${folder}\nNothing is on yet. To see the plan, then add it after a yes:\n  bagcheck take ${folder} --piece hooks --to <user, or a project>`,
+      stderr: '',
+    };
+  } catch (err) {
+    const hint = errorCode(err) === 'EEXIST' ? ' --out must name a new folder.' : '';
+    return fail(1, `Could not read your rules: ${message(err)}${hint}`);
+  }
+}
+
 export async function run(args: readonly string[], cwd: string, home = homedir()): Promise<CliResult> {
   const [command, ...rest] = args;
   if (command === undefined || command === 'help' || command === '--help') return { code: 0, stdout: USAGE, stderr: '' };
@@ -519,6 +572,7 @@ export async function run(args: readonly string[], cwd: string, home = homedir()
   if (command === 'move') return runMove(rest, cwd, home);
   if (command === 'pack') return runPack(rest, cwd, home);
   if (command === 'unpack') return runUnpack(rest, cwd, home);
+  if (command === 'rules') return runRules(rest, cwd, home);
   if (command === 'review' || command === 'plan') return runReview(rest, cwd, home, command);
   return fail(2, `Unknown command: ${command}\n\n${USAGE}`);
 }
