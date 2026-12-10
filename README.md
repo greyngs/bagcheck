@@ -97,7 +97,17 @@ the same one, so nothing can change between what you saw and what is written. `-
   plan says where each variable goes (a header sent to which host, the command line, the program's env).
   Servers started with `npx`, `uvx` and the like are flagged: they download what they run each time. For `--to user`,
   bagcheck never edits `~/.claude.json`; the plan prints the `claude mcp add-json --scope user …` command for you.
-- **Not yet**: hooks, which mean editing `settings.json`.
+- **Hooks** (`--piece hooks`, or `--piece <plugin>/hooks`): all of a plugin's hooks, never some of them. They are
+  added after any hooks already there, to the project's `.claude/settings.local.json`, or to
+  `~/.claude/settings.json` with `--to user`, with the same backup and checks as `.mcp.json`. The files they run
+  are copied to `.claude/hooks/<plugin>/` (with their relative JavaScript imports), and commands are changed to
+  point at the copies through `${CLAUDE_PROJECT_DIR}` (a project) or their own path (`--to user`). Refused: hooks
+  that download something (`curl`, `wget`, in the command or in the scripts it runs), that need
+  `CLAUDE_PLUGIN_DATA`, whose scripts read `CLAUDE_PLUGIN_ROOT`, that point at the plugin folder itself or above
+  it, that hold something like a key, of an unknown type or event, or with settings bagcheck does not know. The
+  plan says when a hook runs on every tool call, can allow or block tool calls, asks a model or runs an agent
+  (which costs tokens), carries inline code or adds text to what Claude reads. Script bodies are not printed:
+  read them before you say yes.
 
 Each taken piece is recorded in `bagcheck/taken.json` (under `~/.claude` or the project's `.claude`): its plugin,
 version, license, and the hash of every file written. If a write fails, what was written is removed again.

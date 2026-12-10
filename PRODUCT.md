@@ -51,7 +51,9 @@ speaks about. See the memory note on similar projects (loadout tools, plugvet).
 - Read only: never installs, starts a server, runs a hook or an install script. The one write to the user's
   setup is `take --apply`: it copies the pieces a plan showed, only after the user's yes, creating files and
   never overwriting them; MCP servers are added to a project's `.mcp.json`, after a backup, never changing an
-  existing entry. For every project it prints the `claude mcp` command instead of writing `~/.claude.json`. `view` and `plan` write one new file of their own.
+  existing entry; a plugin's hooks are added to `settings.local.json` (project) or `~/.claude/settings.json`
+  (user) the same way, with their scripts copied. For every project it prints the `claude mcp` command instead
+  of writing `~/.claude.json`. `view` and `plan` write one new file of their own.
 - `review` counts calls in the sessions Claude Code keeps; it stores names and counts, never conversation text.
 - Everything read is untrusted data; secrets are kept as names only.
 - Token figures are estimates and must say so.

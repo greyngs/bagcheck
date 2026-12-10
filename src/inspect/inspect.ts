@@ -95,7 +95,7 @@ async function readHooks(reader: Reader, root: string, manifest: PluginManifest 
 }
 
 /** The JSON of a server config file and of the files or inline value its manifest field names. */
-async function serverSources(reader: Reader, root: string, file: string, field: unknown): Promise<Array<{ raw: unknown; source: string }>> {
+async function jsonSources(reader: Reader, root: string, file: string, field: unknown): Promise<Array<{ raw: unknown; source: string }>> {
   const files = await unique(reader, [within(root, file), ...pathsOf(field).map((p) => within(root, p))]);
   const sources: Array<{ raw: unknown; source: string }> = [];
   for (const f of files) {
@@ -107,11 +107,21 @@ async function serverSources(reader: Reader, root: string, file: string, field: 
   return sources;
 }
 
+/** Whether a file a manifest names stays inside its plugin; a marketplace plugin may not borrow a sibling's config. */
+function inPlugin(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
 /** Each MCP server a plugin declares, as written (untrusted, unvalidated), with the file it came from. */
 export async function rawMcpServers(reader: Reader, root: string): Promise<Array<{ name: string; raw: unknown; source: string }>> {
   const manifest = await readManifest(reader, root);
   const found: Array<{ name: string; raw: unknown; source: string }> = [];
-  for (const { raw, source } of await serverSources(reader, root, '.mcp.json', manifest?.mcpServers)) {
+  for (const { raw, source } of await jsonSources(reader, root, '.mcp.json', manifest?.mcpServers)) {
+    if (!inPlugin(root, source)) {
+      warn(reader, `${source}: MCP servers outside the plugin folder ${root}; not taken.`);
+      continue;
+    }
     // Same shapes as parseMcpServers: `{ mcpServers: { … } }` or the map itself.
     const map = !isRecord(raw) ? null : Object.hasOwn(raw, 'mcpServers') ? raw['mcpServers'] : raw;
     if (!isRecord(map)) continue;
@@ -120,8 +130,24 @@ export async function rawMcpServers(reader: Reader, root: string): Promise<Array
   return found;
 }
 
+/** Each hook source of a plugin (hooks/hooks.json, files or inline hooks in its manifest), its events unvalidated. */
+export async function rawHookSources(reader: Reader, root: string): Promise<Array<{ events: Record<string, unknown>; source: string }>> {
+  const manifest = await readManifest(reader, root);
+  const found: Array<{ events: Record<string, unknown>; source: string }> = [];
+  for (const { raw, source } of await jsonSources(reader, root, 'hooks/hooks.json', manifest?.hooks)) {
+    if (!inPlugin(root, source)) {
+      warn(reader, `${source}: hooks outside the plugin folder ${root}; not taken.`);
+      continue;
+    }
+    // Same shapes as parseHookEvents: `{ hooks: { … } }` or the events themselves.
+    const events = !isRecord(raw) ? null : Object.hasOwn(raw, 'hooks') ? raw['hooks'] : raw;
+    if (isRecord(events)) found.push({ events, source });
+  }
+  return found;
+}
+
 async function readServers(reader: Reader, root: string, manifest: PluginManifest | null): Promise<{ mcp: ServerSummary[]; lsp: ServerSummary[] }> {
-  const sourcesOf = (file: string, field: unknown) => serverSources(reader, root, file, field);
+  const sourcesOf = (file: string, field: unknown) => jsonSources(reader, root, file, field);
   const mcp: ServerSummary[] = [];
   for (const { raw, source } of await sourcesOf('.mcp.json', manifest?.mcpServers)) {
     mcp.push(...summarizeMcp(report(reader, parseMcpServers(raw), source, 'MCP servers'), source));

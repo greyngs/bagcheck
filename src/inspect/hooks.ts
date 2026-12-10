@@ -26,6 +26,9 @@ const EVENT_WHEN = new Map<string, string>([
   ['PreCompact', 'before the conversation is compacted'],
 ]);
 
+/** Events Claude Code runs hooks on, and what each means. */
+export const HOOK_EVENTS: ReadonlyMap<string, string> = EVENT_WHEN;
+
 // `node -e "…"`, `python -c '…'`: inline code is removed before looking for the script that is run.
 const INLINE_CODE = /\s-(?:e|c)\s+("(?:[^"\\]|\\.)*"|'[^']*')/g;
 const HAS_INLINE_CODE = /\s-(?:e|c)\s+("(?:[^"\\]|\\.)*"|'[^']*')/;

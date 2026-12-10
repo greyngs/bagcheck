@@ -1,9 +1,9 @@
 /** Pieces copied as files. */
 export type FileKind = 'skill' | 'command' | 'agent' | 'rule';
-export type TakeKind = FileKind | 'mcp';
-export const TAKE_KINDS: readonly TakeKind[] = ['skill', 'command', 'agent', 'rule', 'mcp'];
+export type TakeKind = FileKind | 'mcp' | 'hooks';
+export const TAKE_KINDS: readonly TakeKind[] = ['skill', 'command', 'agent', 'rule', 'mcp', 'hooks'];
 
-/** A piece asked for on the command line: `[plugin/]kind:name`. */
+/** A piece asked for on the command line: `[plugin/]kind:name`, or `[plugin/]hooks` for all of a plugin's hooks. */
 export interface PieceSpec {
   plugin: string | null;
   kind: TakeKind;
@@ -51,6 +51,23 @@ export interface PlannedPiece {
   powers: string[];
   /** For an MCP server: the entry added to a config file, or the command the user runs for the user scope. */
   server?: PlannedServer;
+  /** For a plugin's hooks: the groups added to a settings file. */
+  hooks?: PlannedHooks;
+}
+
+/** One matcher group under a hook event, exactly as it would be written. */
+export interface HookGroup {
+  event: string;
+  /** The group: `matcher` (when the plugin set one) and `hooks`, with commands pointing at the copied files. */
+  config: { matcher?: string; hooks: Array<Record<string, unknown>> };
+}
+
+export interface PlannedHooks {
+  /** The settings file they are added to. */
+  file: string;
+  groups: HookGroup[];
+  /** Commands changed so they run the copied files instead of the plugin's. */
+  changed: Array<{ before: string; after: string }>;
 }
 
 /** One MCP server entry, exactly as it would be written. */
@@ -73,7 +90,7 @@ export interface ConfigEdit {
   after: string;
   /** A copy of the old file, made before it is replaced; null when the file is new. */
   backup: string | null;
-  /** Server names added. */
+  /** What is added, in words (`server ctx`, `hooks of kit`). */
   adds: string[];
   /** True when the rewrite also changes the file's spacing (its entries stay the same). */
   reformats: boolean;

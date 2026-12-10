@@ -40,7 +40,14 @@ sum it up.
    text and URLs with a password or query are refused (a heuristic, so the plan shows the whole entry and says
    where each variable goes); servers that run files from their plugin are refused. For `--to user` the plan prints `claude mcp add-json --scope user` for the user
    to run: bagcheck never writes `~/.claude.json`. The take plan shows server args (the user approves them), unlike
-   reports (rule 3). Hooks are not taken yet. Nothing under the target `.claude` may be a link; the check runs before each write, but Node has no
+   reports (rule 3). Hooks (`[plugin/]hooks`, `src/take/hooks.ts`) are taken all of a plugin's at once: groups are
+   appended to `settings.local.json` (project) or `~/.claude/settings.json` (user) through the same config edit
+   (`src/take/config.ts`), and the files they run are copied to `<base>/hooks/<plugin>/`, keeping their place
+   relative to the plugin root so relative imports hold; commands point at them through `${CLAUDE_PROJECT_DIR}`
+   (quoted where the command did not quote it; refused inside single quotes) or, for the user, the copy's own path
+   (refused if a shell would split it). A ref must be strictly inside the plugin (`/..` is refused). Downloads (in
+   the command or the scripts it runs), `CLAUDE_PLUGIN_DATA`, scripts reading `CLAUDE_PLUGIN_ROOT`, key-like text,
+   unknown events, types and keys per hook type, and hook files outside the plugin folder are refused. Nothing under the target `.claude` may be a link; the check runs before each write, but Node has no
    `openat`, so a second local process swapping a folder between check and write is an accepted gap.
 5. **Plan and review** (first version): `bagcheck review` reads the user's own setup (`src/review/`) and says
    where each piece belongs: the base (`~/.claude`) when every project uses it, a profile (the projects of its
@@ -57,8 +64,8 @@ sum it up.
 
 1. **Read only.** Never install, start a server, run a hook or an install script. Writing to the user's config
    happens only in phase 4 (`take --apply`), through Claude, after showing the exact change and getting a yes.
-   Besides new files, it may add entries to a project's `.mcp.json` (keeping a backup, never changing an
-   existing entry); it never writes `~/.claude.json`.
+   Besides new files, it may add entries to a project's `.mcp.json` and hooks to `settings.local.json` or
+   `~/.claude/settings.json` (keeping a backup, never changing an existing entry); it never writes `~/.claude.json`.
 2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
    becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
    symlinks outside the inspected folder and files over 1 MB.

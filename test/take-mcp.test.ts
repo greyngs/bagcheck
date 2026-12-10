@@ -90,7 +90,7 @@ describe('take mcp: plan', () => {
 
     expect(built.pieces.map((p) => p.name)).toEqual(['ctx', 'web']);
     expect(built.refused).toEqual([{ spec: 'mcp:leaky', reason: expect.stringMatching(/looks like a key/) }]);
-    expect(built.configEdits).toEqual([expect.objectContaining({ file: path.join(project, '.mcp.json'), adds: ['ctx', 'web'] })]);
+    expect(built.configEdits).toEqual([expect.objectContaining({ file: path.join(project, '.mcp.json'), adds: ['server ctx', 'server web'] })]);
     expect(JSON.stringify(built)).not.toContain('sk-live-123');
   });
 
@@ -100,7 +100,7 @@ describe('take mcp: plan', () => {
 
     const built = await plan(candidate, project, 'mcp:ctx', 'mcp:again', 'mcp:web');
 
-    expect(built.plan.configEdits[0]?.adds).toEqual(['ctx', 'web']);
+    expect(built.plan.configEdits[0]?.adds).toEqual(['server ctx', 'server web']);
     const written = JSON.parse(built.contents.get(path.join(project, '.mcp.json'))?.toString('utf8') ?? '{}');
     expect(Object.keys(written.mcpServers)).toEqual(['again', 'ctx', 'web']);
   });

@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
-import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { createReader, errorCode, listEntries, MAX_WALK_DEPTH, readRaw, resolveInside, type Reader } from '../inspect/fs-safe.ts';
+import { createReader, errorCode, readRaw, type Reader } from '../inspect/fs-safe.ts';
 import { inspectPath, rawMcpServers, readJson } from '../inspect/inspect.ts';
 import type { ListedPiece, PluginInspection } from '../inspect/types.ts';
 import { readLedger } from './apply.ts';
@@ -20,33 +18,34 @@ import {
   usesPluginData,
   usesPluginRoot,
 } from './deps.ts';
-import { configEdit, configProblem, readConfig, serverEntry, userCommand, withServer, type ConfigFile } from './mcp.ts';
+import { configEdit, configProblem, readConfig, type ConfigFile } from './config.ts';
+import { draftHooks, HOOKS_DIR, withHooks } from './hooks.ts';
+import { serverEntry, userCommand, withServer } from './mcp.ts';
 import { powersOf } from './powers.ts';
+import { filesUnder, FORBIDDEN_REF, LICENSE_FILES, licenseOf, lookup, MAX_PIECE_BYTES, MAX_PIECE_FILES, Refused, refuseSecrets, sha256, type License } from './source.ts';
 import { isInside, writeProblem } from './target.ts';
-import { TAKE_KINDS, type BuiltPlan, type ConfigEdit, type FileKind, type PieceSpec, type PlannedFile, type PlannedPiece, type Refusal, type Rewrite, type TakeKind, type TakePlan, type TakeScope } from './types.ts';
+import { TAKE_KINDS, type BuiltPlan, type ConfigEdit, type FileKind, type PieceSpec, type PlannedFile, type PlannedPiece, type Refusal, type Rewrite, type TakePlan, type TakeScope } from './types.ts';
 
-export const MAX_PIECE_FILES = 200;
-export const MAX_PIECE_BYTES = 5_000_000;
+export { MAX_PIECE_BYTES, MAX_PIECE_FILES } from './source.ts';
 export const LEDGER_FILE = path.join('bagcheck', 'taken.json');
-const SKIP_NAMES = new Set(['node_modules', '.git', '.DS_Store']);
-const SECRET_NAME = /^\.env/;
-/** Parts of a plugin a reference may not pull in: secrets, history, installed packages. */
-const FORBIDDEN_REF = /(^|\/)(\.git|node_modules|\.env[^/]*)(\/|$)/;
-const LICENSE_FILES = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING'];
 const KIND_DIR: Record<FileKind, string> = { skill: 'skills', command: 'commands', agent: 'agents', rule: 'rules' };
 // Plain names only: a spec ends up in a shell command, so no quotes, `$`, `;`, backticks or spaces.
 // The name may not start with `-`, so it is never read as an option of a printed command.
 const SPEC = /^(?:([\w.@+-]+)\/)?(skill|command|agent|rule|mcp):([\w.@+][\w.@+:-]*)$/;
+const HOOKS_SPEC = /^(?:([\w.@+-]+)\/)?hooks$/;
+const SETTINGS_FILE = { user: 'settings.json', project: 'settings.local.json' } as const;
 const DEFAULT_MODE = 0o644;
 const NO_PLUGIN_FILES =
   'it needs files from its plugin (${CLAUDE_PLUGIN_ROOT}), and outside a plugin a command, subagent or rule has no way to point at them. Install the plugin instead.';
 
 export function parseSpec(text: string): PieceSpec | { error: string } {
+  const hooks = HOOKS_SPEC.exec(text);
+  if (hooks !== null) return { plugin: hooks[1] ?? null, kind: 'hooks', name: 'hooks', text };
   const match = SPEC.exec(text);
   const kind = TAKE_KINDS.find((k) => k === match?.[2]);
   const name = match?.[3];
   if (kind === undefined || name === undefined) {
-    return { error: `Not a piece: ${text}. Write kind:name (skill, command, agent, rule or mcp), or plugin/kind:name.` };
+    return { error: `Not a piece: ${text}. Write kind:name (skill, command, agent, rule or mcp) or hooks, with plugin/ in front if needed.` };
   }
   return { plugin: match?.[1] ?? null, kind, name, text };
 }
@@ -57,10 +56,6 @@ export interface PlanOptions {
   scope: TakeScope;
   /** The home folder for the user scope, the project folder for the project scope. */
   dir: string;
-}
-
-class Refused extends Error {
-  override name = 'Refused';
 }
 
 function piecesOf(plugin: PluginInspection, kind: FileKind): ListedPiece[] {
@@ -83,65 +78,6 @@ function find(plugins: readonly PluginInspection[], spec: PieceSpec & { kind: Fi
     throw new Refused(`several pieces match (${where}); write plugin/${spec.kind}:<name> with the name it lists`);
   }
   return first;
-}
-
-/** Files under a folder, links and junk left out, stopping at the cap. */
-async function filesUnder(reader: Reader, dir: string): Promise<string[]> {
-  const found: string[] = [];
-  const visit = async (rel: string, depth: number): Promise<boolean> => {
-    for (const entry of await listEntries(reader, rel)) {
-      if (found.length > MAX_PIECE_FILES) return false;
-      if (entry.isLink || SKIP_NAMES.has(entry.name) || SECRET_NAME.test(entry.name)) continue;
-      if (entry.isFile) found.push(entry.rel);
-      else if (entry.isDir && depth < MAX_WALK_DEPTH && !(await visit(entry.rel, depth + 1))) return false;
-    }
-    return true;
-  };
-  await visit(dir, 1);
-  return found;
-}
-
-/** Whether rel is a folder or a file whose real path stays inside `within` (a plugin root), or null. */
-async function lookup(reader: Reader, rel: string, within: string): Promise<'dir' | 'file' | null> {
-  const real = await resolveInside(reader, rel);
-  const realRoot = await resolveInside(reader, within);
-  if (real === null || realRoot === null || !isInside(realRoot, real)) return null;
-  try {
-    return (await stat(real)).isDirectory() ? 'dir' : 'file';
-  } catch {
-    // Gone or unreadable since it was resolved: treated as not there.
-    return null;
-  }
-}
-
-/**
- * Refuses a file that is, or through a link resolves to, part of `.git`, `node_modules` or an `.env` file: a
- * local folder may hold real secrets, and a reference, an import or a link must not carry them into a copy.
- */
-async function refuseSecrets(reader: Reader, plugin: PluginInspection, from: string): Promise<void> {
-  const real = await resolveInside(reader, from);
-  const realRoot = await resolveInside(reader, plugin.root);
-  const relReal = real !== null && realRoot !== null ? path.relative(realRoot, real) : '';
-  for (const rel of [path.relative(plugin.root, from), relReal]) {
-    if (FORBIDDEN_REF.test(rel.split(path.sep).join('/'))) throw new Refused(`${from} is (or points at) ${rel}, which bagcheck does not copy`);
-  }
-}
-
-interface License {
-  name: string | null;
-  file: string | null;
-}
-
-async function licenseOf(reader: Reader, pluginRoot: string): Promise<License> {
-  const manifest = await readJson(reader, path.join(pluginRoot, '.claude-plugin', 'plugin.json'));
-  const declared = typeof manifest === 'object' && manifest !== null && 'license' in manifest && typeof manifest.license === 'string' ? manifest.license : null;
-  for (const dir of [...new Set([pluginRoot, '.'])]) {
-    for (const name of LICENSE_FILES) {
-      const rel = path.join(dir, name);
-      if ((await lookup(reader, rel, '.')) === 'file') return { name: declared ?? `see ${name}`, file: rel };
-    }
-  }
-  return { name: declared, file: null };
 }
 
 interface Draft {
@@ -317,13 +253,10 @@ async function packageWarning(reader: Reader, plugin: PluginInspection, draft: D
   }
 }
 
-const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
-
-/** The project's `.mcp.json` as read, and as it becomes with the servers planned so far. */
-interface McpState {
-  file: string;
-  original: ConfigFile | null;
-  current: ConfigFile | null;
+/** A config file as read, and as it becomes with the entries planned so far. */
+interface ConfigState {
+  original: ConfigFile;
+  current: ConfigFile;
   adds: string[];
 }
 
@@ -332,9 +265,77 @@ interface PieceInput {
   plugins: readonly PluginInspection[];
   base: string;
   scope: TakeScope;
+  /** The project folder, or the home folder for the user scope. */
+  dir: string;
   warnings: Set<string>;
-  /** The project's MCP config, for the project scope; null for the user scope. */
-  mcp: McpState | null;
+  /** Config files that gain entries, by path, read once. */
+  configs: Map<string, ConfigState>;
+}
+
+/** The state of a config file, read the first time a piece adds to it. */
+async function configFor(input: PieceInput, file: string, section: string): Promise<ConfigState> {
+  const known = input.configs.get(file);
+  if (known !== undefined) return known;
+  const problem = await configProblem(file);
+  if (problem !== null) throw new Refused(problem);
+  let original: ConfigFile;
+  try {
+    original = await readConfig(file, section);
+  } catch (err) {
+    // A file system error is reported by buildPlan as a file that could not be read.
+    if (errorCode(err) !== null) throw err;
+    throw new Refused(err instanceof Error ? err.message : String(err));
+  }
+  const state: ConfigState = { original, current: original, adds: [] };
+  input.configs.set(file, state);
+  return state;
+}
+
+/** All of a plugin's hooks: groups added to a settings file, the files they run copied under `hooks/<plugin>`. */
+async function planHooks(input: PieceInput, spec: PieceSpec): Promise<{ planned: PlannedPiece; contents: Map<string, Buffer> }> {
+  const { reader, base, scope } = input;
+  const withHooksDeclared = input.plugins.filter((p) => (spec.plugin === null || p.name === spec.plugin) && p.hooks.length > 0);
+  const plugin = withHooksDeclared[0];
+  if (plugin === undefined) throw new Refused(spec.plugin === null ? 'no plugin here has hooks' : `plugin ${spec.plugin} has no hooks`);
+  if (withHooksDeclared.length > 1) throw new Refused(`several plugins have hooks (${withHooksDeclared.map((p) => p.name).join(', ')}); write plugin/hooks`);
+  const settings = path.join(base, SETTINGS_FILE[scope]);
+  const settingsProblem = await writeProblem(base, settings, scope === 'user');
+  if (settingsProblem !== null && !settingsProblem.exists) throw new Refused(settingsProblem.message);
+  const draft = await draftHooks(reader, plugin, base, scope);
+  const contents = new Map<string, Buffer>();
+  const files: PlannedFile[] = [];
+  for (const [from, to] of draft.files) {
+    const problem = await writeProblem(base, to, scope === 'user');
+    if (problem !== null) throw new Refused(problem.message);
+    const out = draft.out.get(to);
+    if (out === undefined) throw new Error(`No content planned for ${to}`);
+    contents.set(to, out.bytes);
+    files.push({ from, to, bytes: out.bytes.length, sha256: sha256(out.bytes), mode: out.mode, script: out.script });
+  }
+  const license = await licenseOf(reader, plugin.root);
+  const state = await configFor(input, settings, 'hooks');
+  const next = withHooks(state.current, draft.groups);
+  if ('error' in next) throw new Refused(next.error);
+  // Nothing below can fail: a piece refused above leaves the settings and the warnings as they were.
+  state.current = next;
+  state.adds.push(`hooks of ${plugin.name}`);
+  draft.warnings.forEach((w) => input.warnings.add(w));
+  if (state.current.data['disableAllHooks'] === true) input.warnings.add(`${settings} sets disableAllHooks, so these hooks will not run until it is removed.`);
+  if (license.file === null) input.warnings.add(`No license file was found for ${plugin.name}${license.name === null ? '' : ` (it declares ${license.name})`}; check whether you may copy its hooks.`);
+  const planned: PlannedPiece = {
+    spec: spec.text,
+    kind: 'hooks',
+    name: plugin.name,
+    plugin: plugin.name,
+    version: plugin.version,
+    license: license.name,
+    target: path.join(base, HOOKS_DIR, plugin.name),
+    files,
+    rewrites: [],
+    powers: draft.powers,
+    hooks: { file: settings, groups: draft.groups, changed: draft.changed },
+  };
+  return { planned, contents };
 }
 
 /** An MCP server: an entry added to the project's `.mcp.json`, or a command the user runs for every project. */
@@ -353,27 +354,16 @@ async function planServer(input: PieceInput, spec: PieceSpec): Promise<PlannedPi
   if ('error' in entry) throw new Refused(entry.error);
   const { plugin } = first;
   const common = { spec: spec.text, kind: 'mcp' as const, name: spec.name, plugin: plugin.name, version: plugin.version, license: (await licenseOf(input.reader, plugin.root)).name, files: [], rewrites: [], powers: entry.powers };
-  if (input.mcp === null) {
+  if (input.scope === 'user') {
     return { ...common, target: 'your user MCP servers (~/.claude.json), by a command you run', server: { name: spec.name, config: entry.config, file: null, command: userCommand(spec.name, entry.config) } };
   }
-  const state = input.mcp;
-  if (state.current === null) {
-    const problem = await configProblem(path.dirname(state.file), state.file);
-    if (problem !== null) throw new Refused(problem);
-    try {
-      state.original = await readConfig(state.file);
-    } catch (err) {
-      // A file system error is reported by buildPlan as a file that could not be read.
-      if (errorCode(err) !== null) throw err;
-      throw new Refused(err instanceof Error ? err.message : String(err));
-    }
-    state.current = state.original;
-  }
+  const file = path.join(input.dir, '.mcp.json');
+  const state = await configFor(input, file, 'mcpServers');
   const next = withServer(state.current, spec.name, entry.config);
   if ('error' in next) throw new Refused(next.error);
   state.current = next;
-  state.adds.push(spec.name);
-  return { ...common, target: state.file, server: { name: spec.name, config: entry.config, file: state.file, command: null } };
+  state.adds.push(`server ${spec.name}`);
+  return { ...common, target: file, server: { name: spec.name, config: entry.config, file, command: null } };
 }
 
 async function planPiece(input: PieceInput, spec: PieceSpec & { kind: FileKind }): Promise<{ planned: PlannedPiece; contents: Map<string, Buffer> }> {
@@ -406,8 +396,7 @@ export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
   const reader = await createReader(inspection.path);
   const base = path.join(path.resolve(opts.dir), '.claude');
   const ledger = path.join(base, LEDGER_FILE);
-  const mcp: McpState | null = opts.scope === 'project' ? { file: path.join(path.resolve(opts.dir), '.mcp.json'), original: null, current: null, adds: [] } : null;
-  const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, warnings: new Set(), mcp };
+  const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, dir: path.resolve(opts.dir), warnings: new Set(), configs: new Map() };
   const contents = new Map<string, Buffer>();
   const ledgerProblem = await writeProblem(base, ledger, opts.scope === 'user');
   if (ledgerProblem !== null && !ledgerProblem.exists) throw new Error(`the record of taken pieces cannot be written: ${ledgerProblem.message}`);
@@ -424,7 +413,7 @@ export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
         pieces.push(await planServer(input, spec));
         continue;
       }
-      const { planned, contents: bytes } = await planPiece(input, { ...spec, kind: spec.kind });
+      const { planned, contents: bytes } = spec.kind === 'hooks' ? await planHooks(input, spec) : await planPiece(input, { ...spec, kind: spec.kind });
       const clash = pieces.find((p) => p.target === planned.target);
       if (clash !== undefined) throw new Refused(`it would go to the same place as ${clash.spec}`);
       pieces.push(planned);
@@ -437,8 +426,9 @@ export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
   }
   reader.warnings.forEach((w) => input.warnings.add(w));
   const configEdits: ConfigEdit[] = [];
-  if (mcp !== null && mcp.original !== null && mcp.current !== null && mcp.adds.length > 0) {
-    const { edit, bytes } = await configEdit(mcp.original, mcp.current, mcp.adds);
+  for (const state of input.configs.values()) {
+    if (state.adds.length === 0) continue;
+    const { edit, bytes } = await configEdit(state.original, state.current, state.adds);
     configEdits.push(edit);
     contents.set(edit.file, bytes);
   }

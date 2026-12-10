@@ -299,7 +299,7 @@ async function runTake(rest: readonly string[], cwd: string, home: string): Prom
     const skipped = built.plan.refused.length > 0 ? ` ${built.plan.refused.length} not taken, as the plan said.` : '';
     const backups = built.plan.configEdits.flatMap((e) => (e.backup === null ? [] : [e.backup]));
     const files = created.filter((f) => !backups.includes(f));
-    const added = edited.length > 0 ? ` Added servers to ${edited.map(clean).join(', ')}${backups.length > 0 ? `; the old content is kept in ${backups.map(clean).join(', ')}` : ''}.` : '';
+    const added = edited.length > 0 ? ` Added entries to ${edited.map(clean).join(', ')}${backups.length > 0 ? `; the old content is kept in ${backups.map(clean).join(', ')}` : ''}.` : '';
     const commands = built.plan.pieces.flatMap((p) => p.server?.command ?? []);
     const toRun = commands.length > 0 ? `\nbagcheck did not add these; run them yourself to add them for every project:\n${commands.join('\n')}` : '';
     return { code: 0, stdout: `Wrote ${plural(files.length, 'file')} and updated ${built.plan.ledger}.${added}${skipped}${toRun}`, stderr: '' };

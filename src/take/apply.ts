@@ -1,11 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, rename, rm, rmdir } from 'node:fs/promises';
+import { open, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { errorCode } from '../inspect/fs-safe.ts';
-import { configProblem, MAX_CONFIG_BYTES } from './mcp.ts';
-import { makeDirs, writeProblem } from './target.ts';
+import { configProblem, MAX_CONFIG_BYTES } from './config.ts';
+import { sha256 } from './source.ts';
+import { isInside, makeDirs, writeProblem } from './target.ts';
 import type { BuiltPlan, ConfigEdit } from './types.ts';
 
 const LEDGER_MAX_BYTES = 5_000_000;
@@ -15,7 +16,7 @@ const FILE_MODE = 0o644;
 const SCRIPT_MODE = 0o755;
 
 const LedgerEntry = z.object({
-  kind: z.enum(['skill', 'command', 'agent', 'rule', 'mcp']),
+  kind: z.enum(['skill', 'command', 'agent', 'rule', 'mcp', 'hooks']),
   name: z.string(),
   plugin: z.string(),
   version: z.string().nullable(),
@@ -26,6 +27,8 @@ const LedgerEntry = z.object({
   files: z.array(z.object({ path: z.string(), sha256: z.string() })),
   /** For an MCP server: the config file it was added to, the entry's hash, and the copy of the file before. */
   server: z.object({ file: z.string(), name: z.string(), sha256: z.string(), backup: z.string().nullable() }).optional(),
+  /** For hooks: the settings file they were added to, the events, the groups' hash, and the copy of the file before. */
+  hooks: z.object({ file: z.string(), events: z.array(z.string()), sha256: z.string(), backup: z.string().nullable() }).optional(),
 });
 const Ledger = z.object({ version: z.literal(1), pieces: z.array(LedgerEntry) });
 export type Ledger = z.infer<typeof Ledger>;
@@ -60,8 +63,6 @@ export async function readLedger(file: string): Promise<Ledger> {
   return parsed.data;
 }
 
-const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
-
 /** The record's entries for what this apply writes; a server the user adds by command is not bagcheck's to record. */
 function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
   const backupOf = (file: string): string | null => plan.configEdits.find((e) => e.file === file)?.backup ?? null;
@@ -76,6 +77,9 @@ function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
     takenAt: now.toISOString(),
     files: p.files.map((f) => ({ path: f.to, sha256: f.sha256 })),
     ...(p.server === undefined || p.server.file === null ? {} : { server: { file: p.server.file, name: p.server.name, sha256: sha256(JSON.stringify(p.server.config)), backup: backupOf(p.server.file) } }),
+    ...(p.hooks === undefined
+      ? {}
+      : { hooks: { file: p.hooks.file, events: [...new Set(p.hooks.groups.map((g) => g.event))], sha256: sha256(JSON.stringify(p.hooks.groups)), backup: backupOf(p.hooks.file) } }),
   }));
 }
 
@@ -141,7 +145,7 @@ async function replace(file: string, bytes: Buffer, mode: number, created: Creat
  * Records the old content first, so a later failure can put it back.
  */
 async function editConfig(edit: ConfigEdit, bytes: Buffer, created: Created, replaced: Replaced[]): Promise<void> {
-  const problem = await configProblem(path.dirname(edit.file), edit.file);
+  const problem = await configProblem(edit.file);
   if (problem !== null) throw new Error(problem);
   const now = await current(edit.file);
   if ((now === null ? null : sha256(now.bytes)) !== edit.before) throw new Error(`${edit.file} changed since the plan; run it again without --apply and check it`);
@@ -220,6 +224,12 @@ export async function applyPlan(built: BuiltPlan, now: Date): Promise<Applied> {
     for (const edit of plan.configEdits) {
       const bytes = contents.get(edit.file);
       if (bytes === undefined || sha256(bytes) !== edit.after) throw new Error(`No planned content for ${edit.file}`);
+      // A settings file lives in the target .claude, which may not exist yet; .mcp.json sits next to it.
+      if (isInside(plan.base, edit.file)) {
+        const problem = await writeProblem(plan.base, edit.file, allowBaseLink);
+        if (problem !== null && !problem.exists) throw new Error(problem.message);
+        await makeDirs(plan.base, path.dirname(edit.file), created.dirs);
+      }
       await editConfig(edit, bytes, created, replaced);
     }
     const temp = `${plan.ledger}.${randomUUID()}.tmp`;

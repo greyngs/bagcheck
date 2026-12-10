@@ -23,6 +23,43 @@ function serverLines(piece: PlannedPiece): string[] {
   return [...lines, `  Entry added under "mcpServers" in ${clean(server.file ?? '')}:`, ...entry.map((l) => `      ${l}`)];
 }
 
+const heading = (what: string, piece: PlannedPiece): string =>
+  `${what} from ${clean(piece.plugin)}${piece.version === null ? '' : ` ${clean(piece.version)}`} (license: "${clean(piece.license ?? 'not stated')}")`;
+
+function fileLines(piece: PlannedPiece): string[] {
+  const lines = piece.files.slice(0, MAX_FILES_SHOWN).map((f) => `  + ${clean(f.to)} (${kb(f.bytes)}${f.script ? ', script' : ''})`);
+  if (piece.files.length > MAX_FILES_SHOWN) lines.push(`  …and ${plural(piece.files.length - MAX_FILES_SHOWN, 'more file')} (see --json)`);
+  return lines;
+}
+
+/** A plugin's hooks: what each does, the files copied, the commands changed, and the groups exactly as written. */
+function hookLines(piece: PlannedPiece): string[] {
+  const hooks = piece.hooks;
+  if (hooks === undefined) return [];
+  const lines = [
+    '  ! Once added they run on their own, as you, without asking, in every session they apply to:',
+    ...piece.powers.map((p) => `      ${cleanUpTo(p, MAX_POWER_CHARS)}`),
+    ...fileLines(piece),
+    ...(piece.files.some((f) => f.script) ? ['  The scripts above are not shown here: bagcheck refuses ones that download or need the plugin, but read them before saying yes.'] : []),
+  ];
+  if (hooks.changed.length > 0) {
+    lines.push('  Commands changed so they run the copies instead of the plugin:');
+    for (const c of hooks.changed) lines.push(`      - ${cleanUpTo(c.before, MAX_LINE_CHARS)}`, `      + ${cleanUpTo(c.after, MAX_LINE_CHARS)}`);
+  }
+  // Printed as it is: safeJson escapes every control character, and the user approves exactly this.
+  const byEvent = new Map<string, unknown[]>();
+  for (const g of hooks.groups) byEvent.set(g.event, [...(byEvent.get(g.event) ?? []), g.config]);
+  lines.push(`  Added under "hooks" in ${clean(hooks.file)}, after any hooks already there:`, ...safeJson(Object.fromEntries(byEvent)).split('\n').map((l) => `      ${l}`));
+  return lines;
+}
+
+/** What a reader of the edited file should know about where it applies. */
+function configNote(file: string): string {
+  if (file.endsWith('.mcp.json')) return 'Claude Code asks before it starts a server from a project .mcp.json, and that file is often committed: others get the server too.';
+  if (file.endsWith('settings.local.json')) return 'settings.local.json is meant for you alone in this project; check that git ignores it (bagcheck does not touch .gitignore).';
+  return 'This settings file applies to every project you open.';
+}
+
 /** The plan in words: every file that would be created and every line that would change. Nothing is written. */
 export function renderTakePlan(plan: TakePlan): string {
   const lines = [
@@ -35,21 +72,19 @@ export function renderTakePlan(plan: TakePlan): string {
   ];
   for (const piece of plan.pieces) {
     if (piece.server !== undefined) {
-      lines.push(`MCP server ${clean(piece.name)} from ${clean(piece.plugin)}${piece.version === null ? '' : ` ${clean(piece.version)}`} (license: "${clean(piece.license ?? 'not stated')}")`, ...serverLines(piece), '');
+      lines.push(heading(`MCP server ${clean(piece.name)}`, piece), ...serverLines(piece), '');
+      continue;
+    }
+    if (piece.hooks !== undefined) {
+      lines.push(heading('Hooks', piece), ...hookLines(piece), '');
       continue;
     }
     const scripts = piece.files.filter((f) => f.script).length;
-    lines.push(
-      `${piece.kind} ${clean(piece.name)} from ${clean(piece.plugin)}${piece.version === null ? '' : ` ${clean(piece.version)}`} (license: "${clean(piece.license ?? 'not stated')}")`,
-      `  becomes ${clean(piece.target)}`,
-    );
+    lines.push(heading(`${piece.kind} ${clean(piece.name)}`, piece), `  becomes ${clean(piece.target)}`);
     if (piece.powers.length > 0) {
       lines.push(`  ! Once copied it can act on its own: Claude Code honours these outside a plugin`, ...piece.powers.map((p) => `      ${cleanUpTo(p, MAX_POWER_CHARS)}`));
     }
-    for (const f of piece.files.slice(0, MAX_FILES_SHOWN)) {
-      lines.push(`  + ${clean(f.to)} (${kb(f.bytes)}${f.script ? ', script' : ''})`);
-    }
-    if (piece.files.length > MAX_FILES_SHOWN) lines.push(`  …and ${plural(piece.files.length - MAX_FILES_SHOWN, 'more file')} (see --json)`);
+    lines.push(...fileLines(piece));
     if (scripts > 0) lines.push(`  ${plural(scripts, 'script')} copied: ${scripts === 1 ? 'it does' : 'they do'} not run now, but the ${piece.kind} may run ${scripts === 1 ? 'it' : 'them'} later.`);
     if (piece.rewrites.length > 0) {
       lines.push(`  Lines changed so the paths work outside the plugin:`);
@@ -70,7 +105,7 @@ export function renderTakePlan(plan: TakePlan): string {
       `${e.before === null ? 'New file' : 'Edited file'}: ${clean(e.file)}, adding ${e.adds.map(clean).join(', ')}; nothing already in it is changed or removed.`,
       ...(e.backup === null ? [] : [`  The file as it is now is kept first as ${clean(e.backup)} (readable only by you; do not commit it); --apply stops if the file changes before then.`]),
       ...(e.reformats ? ['  It is written back as bagcheck formats JSON, so its spacing and escapes may change; duplicate keys or very large numbers in it would not survive. The backup keeps the original.'] : []),
-      '  Claude Code asks before it starts a server from a project .mcp.json, and that file is often committed: others get the server too.',
+      `  ${configNote(e.file)}`,
       '',
     );
   }

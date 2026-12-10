@@ -1,11 +1,8 @@
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
 import path from 'node:path';
-import { errorCode } from '../inspect/fs-safe.ts';
 import { isRecord } from '../inspect/manifest.ts';
 import { safeJson } from '../report/text.ts';
-import type { ConfigEdit } from './types.ts';
+import type { ConfigFile } from './config.ts';
+import { looksLikeKey } from './source.ts';
 
 /** The keys of an entry bagcheck copies; anything else (OAuth settings, timeouts) makes it refuse. */
 const KEYS = new Set(['type', 'command', 'args', 'url', 'env', 'headers']);
@@ -16,9 +13,6 @@ const DEFAULTED = /\$\{[^}]*:-/;
 const ENV_VALUE = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 const HEADER_VALUE = /^(?:(?:Bearer|Basic|Token) )?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 const URL_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
-/** Text that looks like a key: well-known token prefixes, a private key, or a JWT. */
-const KEY_LIKE =
-  /\b(?:sk-[\w-]{8,}|sk_(?:live|test)_\w{8,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|glpat-[\w-]{20,}|eyJ[\w-]{10,}\.[\w-]{10,})|-----BEGIN/;
 /** An option whose value is a credential: `--api-key x`, `--token=x`. */
 const SECRET_OPTION = /^--?[\w-]*(?:key|token|secret|password|passwd|credential|auth)[\w-]*$/i;
 /** Variable names that usually hold credentials; they are listed first, so the user sees where they go. */
@@ -27,8 +21,6 @@ const PLUGIN_VAR = /CLAUDE_PLUGIN_(ROOT|DATA)/;
 /** Programs that fetch a package and run it each time the server starts. */
 const FETCHERS = new Set(['npx', 'uvx', 'bunx', 'pnpx']);
 const FETCH_SUBCOMMANDS = new Set(['dlx', 'exec', 'x']);
-export const MAX_CONFIG_BYTES = 1_000_000;
-const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 export type Entry = { config: Record<string, unknown>; powers: string[] } | { error: string };
 
@@ -126,7 +118,7 @@ export function serverEntry(raw: unknown): Entry {
   if (texts.some((t) => PLUGIN_VAR.test(t))) {
     return { error: 'it runs files from inside its plugin (CLAUDE_PLUGIN_ROOT), which bagcheck does not copy for servers yet; install the plugin instead' };
   }
-  if (texts.some((t) => KEY_LIKE.test(t))) return { error: 'it holds something that looks like a key or token; bagcheck does not copy secrets' };
+  if (texts.some((t) => looksLikeKey(t))) return { error: 'it holds something that looks like a key or token; bagcheck does not copy secrets' };
   const problem =
     (env === undefined ? null : literalProblem('env', env)) ??
     (headers === undefined ? null : literalProblem('headers', headers)) ??
@@ -152,88 +144,9 @@ export const shellQuote = (text: string): string => `'${text.replace(/'/g, `'\\'
 export const userCommand = (name: string, config: Readonly<Record<string, unknown>>): string =>
   `claude mcp add-json --scope user ${shellQuote(name)} ${shellQuote(safeJson(config, 0))}`;
 
-const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
-
-/** A config file as read: its bytes (null when missing) and its JSON object. */
-export interface ConfigFile {
-  file: string;
-  bytes: Buffer | null;
-  data: Record<string, unknown>;
-}
-
-/** Reads a JSON config file without following a link, refusing anything that is not a small JSON object. */
-export async function readConfig(file: string): Promise<ConfigFile> {
-  let handle;
-  try {
-    handle = await open(file, READ_FLAGS);
-  } catch (err) {
-    if (errorCode(err) === 'ENOENT') return { file, bytes: null, data: {} };
-    if (errorCode(err) === 'ELOOP') throw new Error(`${file} is a link; bagcheck does not write through links`);
-    throw err;
-  }
-  let bytes: Buffer;
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Error(`${file} is not a regular file`);
-    if (info.size > MAX_CONFIG_BYTES) throw new Error(`${file} is larger than ${MAX_CONFIG_BYTES} bytes`);
-    bytes = await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-  let data: unknown;
-  try {
-    data = JSON.parse(bytes.toString('utf8'));
-  } catch {
-    throw new Error(`${file} is not valid JSON; fix it before adding servers`);
-  }
-  if (!isRecord(data) || (Object.hasOwn(data, 'mcpServers') && !isRecord(data['mcpServers']))) {
-    throw new Error(`${file} is not an MCP config ({ "mcpServers": { … } })`);
-  }
-  return { file, bytes, data };
-}
-
 /** The config with one more server; nothing already there is changed. */
 export function withServer(config: ConfigFile, name: string, entry: Record<string, unknown>): ConfigFile | { error: string } {
   const servers = isRecord(config.data['mcpServers']) ? config.data['mcpServers'] : {};
   if (Object.hasOwn(servers, name)) return { error: `${config.file} already has a server named ${name}, and bagcheck never changes an entry` };
   return { ...config, data: { ...config.data, mcpServers: { ...servers, [name]: entry } } };
-}
-
-export const configBytes = (data: unknown): Buffer => Buffer.from(`${safeJson(data)}\n`, 'utf8');
-
-/** A backup name next to the file that nothing occupies yet, named after the old file's hash. */
-async function freeBackup(file: string, before: string): Promise<string> {
-  for (let n = 1; ; n += 1) {
-    const candidate = `${file}.bagcheck-${before.slice(0, 12)}${n === 1 ? '' : `-${n}`}.bak`;
-    try {
-      await lstat(candidate);
-    } catch (err) {
-      if (errorCode(err) === 'ENOENT') return candidate;
-      throw err;
-    }
-  }
-}
-
-/** The edit that turns the file as read into the file with its new entries. */
-export async function configEdit(original: ConfigFile, edited: ConfigFile, adds: readonly string[]): Promise<{ edit: ConfigEdit; bytes: Buffer }> {
-  const bytes = configBytes(edited.data);
-  const before = original.bytes === null ? null : sha256(original.bytes);
-  const reformats = original.bytes !== null && !original.bytes.equals(configBytes(original.data));
-  return {
-    edit: { file: original.file, before, after: sha256(bytes), backup: before === null ? null : await freeBackup(original.file, before), adds: [...adds], reformats },
-    bytes,
-  };
-}
-
-/** Why a config file next to a project cannot be edited safely, or null: no links, and the project folder must hold it. */
-export async function configProblem(dir: string, file: string): Promise<string | null> {
-  if (path.dirname(file) !== dir) return `${file} is not in ${dir}`;
-  try {
-    const info = await lstat(file);
-    if (info.isSymbolicLink()) return `${file} is a link; bagcheck does not write through links`;
-    if (!info.isFile()) return `${file} is not a regular file`;
-  } catch (err) {
-    if (errorCode(err) !== 'ENOENT') throw err;
-  }
-  return null;
 }

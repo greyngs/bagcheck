@@ -1,7 +1,7 @@
 ---
 name: take
-description: Copy chosen skills, commands, subagents, rules or MCP servers from a Claude Code plugin or marketplace into the user's setup or a project, with the files they need, after showing the exact change and getting a yes. Use when the user wants only some pieces of a plugin instead of installing all of it.
-argument-hint: <plugin or marketplace folder> <[plugin/]kind:name>... [--to user | --to <project folder>]
+description: Copy chosen skills, commands, subagents, rules, MCP servers or a plugin's hooks from a Claude Code plugin or marketplace into the user's setup or a project, with the files they need, after showing the exact change and getting a yes. Use when the user wants only some pieces of a plugin instead of installing all of it.
+argument-hint: <plugin or marketplace folder> <[plugin/]kind:name | [plugin/]hooks>... [--to user | --to <project folder>]
 ---
 
 # Take pieces of a plugin
@@ -13,13 +13,17 @@ Copy only the pieces the user wants. Nothing is written until the user has seen 
 
 - The folder: as in `/bagcheck:check` (a marketplace Claude Code already downloaded lives in
   `~/.claude/plugins/marketplaces/<name>`). Do not clone anything without asking.
-- The pieces: `kind:name`, where kind is `skill`, `command`, `agent`, `rule` or `mcp`; add `plugin/` in front for a
-  marketplace with several plugins (`feature-dev/agent:code-reviewer`). If the user is unsure, run
+- The pieces: `kind:name`, where kind is `skill`, `command`, `agent`, `rule` or `mcp`, or `hooks` for all of a
+  plugin's hooks at once; add `plugin/` in front for a marketplace with several plugins
+  (`feature-dev/agent:code-reviewer`, `kit/hooks`). If the user is unsure, run
   `/bagcheck:check` first and take the names from its recommendation.
 - Where: `--to user` puts them in `~/.claude` for every project; `--to <project folder>` puts them in that
   project's `.claude` only. If the user has not said, ask. A piece for one stack belongs in the projects that use it.
 
-Hooks cannot be taken as pieces yet: say so, and that installing the plugin is the way to get them. An MCP
+A plugin's hooks are taken all together, never some of them: they are added to the project's
+`.claude/settings.local.json`, or to `~/.claude/settings.json` for `--to user`, after the hooks already there, and the
+scripts they run are copied to `.claude/hooks/<plugin>/`. Copied hooks run as the user, without asking, in every
+session they apply to: say so plainly. An MCP
 server taken into a project is added to its `.mcp.json` (that file is often committed, so the team gets it too,
 and Claude Code asks before starting it). For `--to user`, bagcheck writes nothing for a server: the plan
 prints a `claude mcp add-json --scope user` command, and the user runs it themself if they want it. Never run
@@ -45,6 +49,9 @@ It writes nothing. Show the user, in their language:
   mode, MCP servers, shell commands that run as it loads. Plugin subagents cannot use these; a copy can;
 - the files it creates, and which of them are scripts (they do not run now, but the piece may run them later);
 - every line it changes, before and after (paths that pointed into the plugin now point inside the skill);
+- for hooks: each hook in plain words (when it runs, on which tools, what it runs), plainly if it runs on every
+  tool call, asks a model (costs tokens each time), carries inline code or adds text to what Claude reads; the
+  commands it changes, before and after; the settings file it adds to and the backup it keeps;
 - for each MCP server: the exact entry (its command and args or its URL), the variables it reads, and plainly if
   it downloads what it runs (`npx`, `uvx`…); for an edited `.mcp.json`, the backup it keeps;
 - what it refused and why, and anything under "Check";
