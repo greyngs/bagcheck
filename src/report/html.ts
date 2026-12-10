@@ -9,10 +9,10 @@ import { summaryOfInspection, turnMap, type MapEntry, type Stop } from './turn-m
 
 const MAX_DOTS = 600;
 const DOT_COLUMNS = 50;
-const MAX_ROWS = 60;
+export const MAX_ROWS = 60;
 const MAX_QUOTE_CHARS = 160;
 const MAX_NAMES = 8;
-const INK = '#121418';
+export const INK = '#121418';
 const RED = '#c0001a';
 
 /** Every value read from a file goes through here: invisible characters are dropped, then HTML is escaped. */
@@ -29,8 +29,9 @@ export function contentSecurityPolicy(style: string): string {
 const pieceName = (name: string, plugin?: string): string =>
   `<b>${esc(name)}</b>${plugin === undefined ? '' : ` <span class="muted">${esc(plugin)}</span>`}`;
 
-const more = (total: number, shown: number, what: string): string =>
-  total > shown ? `<p class="note">…and ${plural(total - shown, what)} more. The full list is in <code>bagcheck fit --json</code>.</p>` : '';
+/** A note under a capped list, naming the command that prints all of it. */
+export const more = (total: number, shown: number, what: string, command = 'bagcheck fit --json'): string =>
+  total > shown ? `<p class="note">…and ${plural(total - shown, what)} more. The full list is in <code>${command}</code>.</p>` : '';
 
 /** The parts of a plugin's cost that add up across the plugins of a marketplace. */
 type Totals = Omit<PluginCost, 'listing'>;
@@ -50,7 +51,8 @@ function sumCosts(costs: readonly PluginCost[]): Totals {
   };
 }
 
-const bar = (value: number, max: number): string => {
+/** A horizontal bar for a share of the largest value; decorative, the number sits beside it. */
+export const bar = (value: number, max: number): string => {
   const width = max === 0 ? 0 : Math.max(value > 0 ? 1 : 0, Math.round((value / max) * 1000) / 10);
   return `<svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="10" fill="#eef0f2"/><rect width="${width}" height="10" fill="${INK}"/></svg>`;
 };

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { parseReviewArgs, run } from '../src/cli.ts';
 import { LANGUAGES, STACKS } from '../src/fit/keywords.ts';
+import { renderReviewHtml } from '../src/report/review-html.ts';
 import { placeOf, reviewSetup, stacksOf } from '../src/review/review.ts';
 import { readUsage } from '../src/review/usage.ts';
 import { json, makeTree, skill, writeTree } from './helpers.ts';
@@ -244,7 +246,58 @@ describe('cli', () => {
   test('review takes no folder and plan takes --out', () => {
     expect(parseReviewArgs(['some/folder'], 'review')).toHaveProperty('error');
     expect(parseReviewArgs(['--out', 'x.json'], 'review')).toHaveProperty('error');
-    expect(parseReviewArgs(['--out', 'x.json', '--project', 'p'], 'plan')).toEqual({ projects: ['p'], json: false, out: 'x.json' });
+    expect(parseReviewArgs(['--out', 'x.json', '--project', 'p'], 'plan')).toEqual({ projects: ['p'], json: false, html: false, out: 'x.json' });
+  });
+
+  test('review writes HTML only when asked, and --out only goes with --html', () => {
+    expect(parseReviewArgs(['--html', '--out', 'r.html'], 'review')).toEqual({ projects: null, json: false, html: true, out: 'r.html' });
+    expect(parseReviewArgs(['--html', '--json'], 'review')).toHaveProperty('error');
+    expect(parseReviewArgs(['--html'], 'plan')).toHaveProperty('error');
+  });
+
+  test('review --html writes one page once, with no script, no session text and no markup from piece names', async () => {
+    const { web, cli, home } = await setup();
+    await writeTree(home, { '.claude/agents/evil.md': '---\nname: <img src=x onerror=alert(1)>\ndescription: Reviews <script>alert(1)</script> Rust code\n---\n' });
+    const out = path.join(await makeTree({}), 'review.html');
+    const args = ['review', '--html', '--out', out, '--project', web, '--project', cli];
+
+    const first = await run(args, home, home);
+    const second = await run(args, home, home);
+
+    const html = await readFile(out, 'utf8');
+    expect([first.code, second.code]).toEqual([0, 1]);
+    expect(second.stderr).toMatch(/never overwrites/);
+    expect(html).not.toMatch(/<script|<img/i);
+    expect(html).toContain('&#60;img src=x onerror=alert(1)&#62;');
+    expect(html).not.toContain(SECRET);
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain('<b>rust-reviewer</b>');
+  });
+
+  test('review --html pins the one style block it carries by hash', async () => {
+    const report = await reviewSetup({ home: await makeTree({}), cwd: '/', projects: [] });
+
+    const html = renderReviewHtml(report, new Date(0), '/home/someone');
+
+    const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1] ?? '');
+    expect(styles).toHaveLength(1);
+    const hash = createHash('sha256').update(styles[0] ?? '').digest('base64');
+    expect(html).toContain(`style-src 'sha256-${hash}'`);
+  });
+
+  test('review --html groups each piece under its own profile, MCP servers included', async () => {
+    const { web, cli, home } = await setup();
+    await writeTree(home, { '.claude.json': json({ mcpServers: { 'rust-docs': { command: 'rd' }, 'typescript-docs': { command: 'td' } } }) });
+
+    const html = renderReviewHtml(await reviewSetup({ home, cwd: home, projects: [web, cli] }), new Date(0), home);
+
+    const groups = html.split('<tr class="group">').slice(1);
+    const rust = groups.find((g) => g.startsWith('<td colspan="5">Profile rust,')) ?? '';
+    const ts = groups.find((g) => g.startsWith('<td colspan="5">Profile typescript,')) ?? '';
+    expect(rust).toContain('<b>rust-docs</b>');
+    expect(rust).not.toContain('typescript-docs');
+    expect(ts).toContain('<b>typescript-docs</b>');
+    expect(ts).not.toContain('rust-docs');
   });
 
   test('plan writes setup.json once and never overwrites it', async () => {

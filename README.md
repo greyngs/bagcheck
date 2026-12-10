@@ -97,6 +97,7 @@ version, license, and the hash of every file written. If a write fails, what was
 
 ```bash
 node src/cli.ts review                       # where each piece belongs, what you do not use, what repeats
+node src/cli.ts review --html                # the same review as one page, in the leaflet's style
 node src/cli.ts plan                         # the same proposal as JSON (setup.json in a private temp folder)
 ```
 

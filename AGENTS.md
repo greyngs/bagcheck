@@ -43,8 +43,8 @@ sum it up.
    A call in a project that has its own piece of that name is not credited to the user's piece. Duplicates reuse
    `fit/overlap.ts` on the setup against itself. `bagcheck plan` writes the proposal as `setup.json` (new file,
    a private temp folder by default, since it lists the user's folders). `/bagcheck:review` judges and recommends;
-   moving pieces is left to the user, by rule 1, with quoted `mv -n --` commands. Not yet: an HTML view of the
-   review.
+   moving pieces is left to the user, by rule 1, with quoted `mv -n --` commands. `review --html` writes the
+   review as one leaflet page (`src/report/review-html.ts`), with the same rules as phase 3's page.
 
 ## Rules that must not break
 

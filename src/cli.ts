@@ -1,4 +1,4 @@
-import { mkdtemp, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fitCandidate } from './fit/fit.ts';
@@ -7,6 +7,7 @@ import { costOf } from './inspect/cost.ts';
 import { inspectPath } from './inspect/inspect.ts';
 import { renderFit } from './report/fit-text.ts';
 import { renderFitHtml } from './report/html.ts';
+import { renderReviewHtml } from './report/review-html.ts';
 import { renderReview } from './report/review-text.ts';
 import { renderTakePlan } from './report/take-text.ts';
 import { reviewSetup } from './review/review.ts';
@@ -27,14 +28,15 @@ Usage:
   bagcheck take <folder> --piece <[plugin/]kind:name>... --to <user|dir> [--json] [--apply <fingerprint>]
                                        (--to user is ~/.claude; for a folder named user, write ./user)
                                        Show what copying these pieces would write; with --apply, write it
-  bagcheck review [--project <dir>]... [--json]
-                                       Review your own setup: where each piece belongs, unused and repeated pieces
+  bagcheck review [--project <dir>]... [--json | --html [--out <file.html>]]
+                                       Review your own setup: where each piece belongs, unused and repeated pieces;
+                                       --html writes it as one page
   bagcheck plan [--project <dir>]... [--out <file.json>]
                                        Write the review's proposal (a base and one profile per stack) as JSON
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
-into your setup, and only the files its plan showed; view and plan write one new file of their own.
+into your setup, and only the files its plan showed; view, review --html and plan write one new file of their own.
 fit, view, review and plan find your projects in Claude Code's history unless --project is given.
 review and plan count uses from the sessions Claude Code keeps: names and counts only, never the text.`;
 
@@ -149,35 +151,29 @@ async function runView(rest: readonly string[], cwd: string, home: string): Prom
   } catch (err) {
     return fail(1, `Could not compare ${target}: ${message(err)}`);
   }
-  const html = renderFitHtml(report, new Date());
-  let file = args.out === null ? null : path.resolve(cwd, args.out);
-  try {
-    // A new private folder under the system temp folder, so no other user can plant a file where the page goes.
-    file ??= path.join(await mkdtemp(path.join(tmpdir(), 'bagcheck-')), 'leaflet.html');
-    await writeFile(file, html, { flag: 'wx', mode: 0o600 });
-  } catch (err) {
-    const hint = errorCode(err) === 'EEXIST' ? ' It already exists, and bagcheck never overwrites a file; choose another name.' : '';
-    return fail(1, `Could not write the page${file === null ? '' : ` to ${file}`}: ${message(err)}.${hint}`);
-  }
-  return { code: 0, stdout: file, stderr: '' };
+  const written = await writeNew(args.out, cwd, 'leaflet.html', renderFitHtml(report, new Date()));
+  return 'error' in written ? fail(1, written.error) : { code: 0, stdout: written.file, stderr: '' };
 }
 
 interface ReviewArgs {
   projects: string[] | null;
   json: boolean;
+  html: boolean;
   out: string | null;
 }
 
-/** `review [--project <dir>]... [--json]` and `plan [--project <dir>]... [--out <file>]`. */
+/** `review [--project <dir>]... [--json | --html [--out <file>]]` and `plan [--project <dir>]... [--out <file>]`. */
 export function parseReviewArgs(rest: readonly string[], command: 'review' | 'plan'): ReviewArgs | { error: string } {
   const projects: string[] = [];
   let json = false;
+  let html = false;
   let out: string | null = null;
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i] ?? '';
     const value = rest[i + 1];
     if (arg === '--json' && command === 'review') json = true;
-    else if (arg === '--project' || (arg === '--out' && command === 'plan')) {
+    else if (arg === '--html' && command === 'review') html = true;
+    else if (arg === '--project' || arg === '--out') {
       if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a ${arg === '--out' ? 'file' : 'folder'}.` };
       if (arg === '--out' && out !== null) return { error: 'Give --out once.' };
       if (arg === '--out') out = value;
@@ -185,7 +181,28 @@ export function parseReviewArgs(rest: readonly string[], command: 'review' | 'pl
       i += 1;
     } else return { error: arg.startsWith('--') ? `Unknown option for ${command}: ${arg}` : `${command} reads your own setup; it takes no folder (use --project).` };
   }
-  return { projects: projects.length > 0 ? projects : null, json, out };
+  if (json && html) return { error: 'Choose --json or --html, not both.' };
+  if (command === 'review' && out !== null && !html) return { error: '--out goes with --html; review prints text otherwise.' };
+  return { projects: projects.length > 0 ? projects : null, json, html, out };
+}
+
+/** Writes a new file, never over an existing one; by default in a new private folder under the system temp folder. */
+async function writeNew(out: string | null, cwd: string, name: string, content: string): Promise<{ file: string } | { error: string }> {
+  let file = out === null ? null : path.resolve(cwd, out);
+  let made: string | null = null;
+  try {
+    // A private folder by default: the file lists the user's folders, and no other user can plant a file there.
+    if (file === null) {
+      made = await mkdtemp(path.join(tmpdir(), 'bagcheck-'));
+      file = path.join(made, name);
+    }
+    await writeFile(file, content, { flag: 'wx', mode: 0o600 });
+    return { file };
+  } catch (err) {
+    if (made !== null) await rm(made, { recursive: true, force: true });
+    const hint = errorCode(err) === 'EEXIST' ? ' It already exists, and bagcheck never overwrites a file; choose another name.' : '';
+    return { error: `Could not write ${clean(file ?? name)}: ${message(err).replace(/\.$/, '')}.${hint}` };
+  }
 }
 
 async function runReview(rest: readonly string[], cwd: string, home: string, command: 'review' | 'plan'): Promise<CliResult> {
@@ -197,18 +214,12 @@ async function runReview(rest: readonly string[], cwd: string, home: string, com
   } catch (err) {
     return fail(1, `Could not review your setup: ${message(err)}`);
   }
-  if (command === 'review') return { code: 0, stdout: args.json ? safeJson(report) : renderReview(report), stderr: '' };
-  let file = args.out === null ? null : path.resolve(cwd, args.out);
-  try {
-    // By default a new private folder under the system temp folder: the file lists your folders, and a project
-    // folder is easy to commit by mistake.
-    file ??= path.join(await mkdtemp(path.join(tmpdir(), 'bagcheck-')), 'setup.json');
-    await writeFile(file, `${safeJson(await setupFile(report, new Date()))}\n`, { flag: 'wx', mode: 0o600 });
-  } catch (err) {
-    const hint = errorCode(err) === 'EEXIST' ? ' It already exists, and bagcheck never overwrites a file; choose another name.' : '';
-    return fail(1, `Could not write ${file ?? 'setup.json'}: ${message(err)}.${hint}`);
-  }
-  return { code: 0, stdout: `${file}\nIt lists your folders and projects: check it before you share or commit it.`, stderr: '' };
+  if (command === 'review' && !args.html) return { code: 0, stdout: args.json ? safeJson(report) : renderReview(report), stderr: '' };
+  const written = command === 'review'
+    ? await writeNew(args.out, cwd, 'review.html', renderReviewHtml(report, new Date(), home))
+    : await writeNew(args.out, cwd, 'setup.json', `${safeJson(await setupFile(report, new Date()))}\n`);
+  if ('error' in written) return fail(1, written.error);
+  return { code: 0, stdout: `${written.file}\nIt lists your folders and projects: check it before you share or commit it.`, stderr: '' };
 }
 
 export interface TakeArgs {
