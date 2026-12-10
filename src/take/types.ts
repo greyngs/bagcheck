@@ -40,6 +40,8 @@ export interface PlannedPiece {
   plugin: string;
   version: string | null;
   license: string | null;
+  /** From a bundle made by `pack`: its files carry no license to state. */
+  own?: boolean;
   /** The folder (skills) or file the piece becomes. */
   target: string;
   files: PlannedFile[];

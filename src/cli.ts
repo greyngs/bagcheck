@@ -10,6 +10,9 @@ import { renderFitHtml } from './report/html.ts';
 import { renderReviewHtml } from './report/review-html.ts';
 import { renderReview } from './report/review-text.ts';
 import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
+import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
+import { writePack } from './pack/pack.ts';
+import { applyUnpack, buildUnpack } from './pack/unpack.ts';
 import { renderTakePlan, renderUndoPlan } from './report/take-text.ts';
 import { applyMove, applyMoveUndo } from './move/apply.ts';
 import { buildMove, buildMoveUndo, parseMoveSpec, type MoveSpec } from './move/plan.ts';
@@ -44,11 +47,17 @@ Usage:
                                        Put moved pieces back and remove their copies
   bagcheck plan [--project <dir>]... [--out <file.json>]
                                        Write the review's proposal (a base and one profile per stack) as JSON
+  bagcheck pack [--project <dir>]... [--out <new folder>]
+                                       Bundle the review's base and profiles, with copies of their files, to
+                                       recreate them on another machine
+  bagcheck unpack <bundle> [--profile <name>=<project>]... [--json] [--apply <fingerprint>]
+                                       Show what recreating a bundle would write; with --apply, write it
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
 into your setup (or, with --undo, removes what it took and is still as it wrote it), and move --apply sets pieces
-aside and copies them, never deleting; both do only what their plan showed; view, review --html and plan write one new file of their own.
+aside and copies them, never deleting; both do only what their plan showed; unpack --apply writes a bundle's pieces the same way take does. view,
+review --html, plan and pack write new files of their own.
 fit, view, review and plan find your projects in Claude Code's history unless --project is given.
 review and plan count uses from the sessions Claude Code keeps: names and counts only, never the text.`;
 
@@ -175,7 +184,7 @@ interface ReviewArgs {
 }
 
 /** `review [--project <dir>]... [--json | --html [--out <file>]]` and `plan [--project <dir>]... [--out <file>]`. */
-export function parseReviewArgs(rest: readonly string[], command: 'review' | 'plan'): ReviewArgs | { error: string } {
+export function parseReviewArgs(rest: readonly string[], command: 'review' | 'plan' | 'pack'): ReviewArgs | { error: string } {
   const projects: string[] = [];
   let json = false;
   let html = false;
@@ -186,7 +195,7 @@ export function parseReviewArgs(rest: readonly string[], command: 'review' | 'pl
     if (arg === '--json' && command === 'review') json = true;
     else if (arg === '--html' && command === 'review') html = true;
     else if (arg === '--project' || arg === '--out') {
-      if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a ${arg === '--out' ? 'file' : 'folder'}.` };
+      if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a ${arg === '--out' && command !== 'pack' ? 'file' : 'folder'}.` };
       if (arg === '--out' && out !== null) return { error: 'Give --out once.' };
       if (arg === '--out') out = value;
       else projects.push(value);
@@ -433,6 +442,73 @@ class ApplyFailed extends Error {
   }
 }
 
+export function parseUnpackArgs(rest: readonly string[]): { bundle: string; profiles: Array<[string, string]>; json: boolean; apply: string | null } | { error: string } {
+  const bundles: string[] = [];
+  const profiles: Array<[string, string]> = [];
+  let json = false;
+  let apply: string | null = null;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? '';
+    if (arg === '--json') json = true;
+    else if (arg === '--profile' || arg === '--apply') {
+      const value = rest[i + 1];
+      if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
+      i += 1;
+      if (arg === '--apply') {
+        if (apply !== null) return { error: 'Give --apply once.' };
+        if (!FINGERPRINT.test(value)) return { error: 'The fingerprint is the 64 characters the plan printed.' };
+        apply = value;
+        continue;
+      }
+      const at = value.indexOf('=');
+      const name = value.slice(0, at);
+      if (at <= 0 || at === value.length - 1) return { error: `Write --profile <name>=<project>, as the plan names the profile: ${value}` };
+      if (profiles.some(([n]) => n === name)) return { error: `Give --profile ${name} once.` };
+      profiles.push([name, value.slice(at + 1)]);
+    } else if (arg.startsWith('--')) return { error: `Unknown option: ${arg}` };
+    else bundles.push(arg);
+  }
+  if (bundles.length !== 1 || bundles[0] === undefined) return { error: 'Give the one bundle folder pack wrote.' };
+  return { bundle: bundles[0], profiles, json, apply };
+}
+
+async function runPack(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseReviewArgs(rest, 'pack');
+  if ('error' in args) return fail(2, args.error);
+  try {
+    const { folder, bundle } = await writePack({ home, cwd, projects: args.projects, out: args.out });
+    return { code: 0, stdout: renderPacked(folder, bundle), stderr: '' };
+  } catch (err) {
+    const hint = errorCode(err) === 'EEXIST' ? ' --out must name a new folder; bagcheck never writes into an existing one.' : '';
+    return fail(1, `Could not pack your setup: ${message(err)}${hint}`);
+  }
+}
+
+async function runUnpack(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseUnpackArgs(rest);
+  if ('error' in args) return fail(2, args.error);
+  const bundle = path.resolve(cwd, args.bundle);
+  if (!(await isDirectory(bundle))) return fail(1, `Not a folder: ${bundle}`);
+  if (!(await isDirectory(path.join(home, '.claude')))) return fail(1, `Not a folder: ${path.join(home, '.claude')} (start Claude Code once first)`);
+  const profiles = new Map(args.profiles.map(([name, dir]) => [name, path.resolve(cwd, dir)]));
+  for (const dir of profiles.values()) if (!(await isDirectory(dir))) return fail(1, `Not a folder: ${dir}`);
+  let built;
+  try {
+    built = await buildUnpack({ bundle, home, profiles });
+  } catch (err) {
+    return fail(1, `Could not plan: ${message(err)}`);
+  }
+  if (args.apply === null) return { code: 0, stdout: args.json ? safeJson(built.plan) : renderUnpackPlan(built.plan), stderr: '' };
+  if (args.apply !== built.plan.fingerprint) return fail(1, 'The plan is not the one you saw: the bundle or your setup changed. Run it again without --apply and check it.');
+  if (built.plan.groups.every((g) => g.plan.pieces.length === 0)) return fail(1, 'Nothing to recreate.');
+  try {
+    const { written, done } = await applyUnpack(built, new Date());
+    return { code: 0, stdout: `Wrote ${plural(written, 'file')} for ${done.join(', ')}. To remove a piece again: take --undo --piece <group>/<kind>:<name> --to <user, or the project>.`, stderr: '' };
+  } catch (err) {
+    return fail(1, message(err));
+  }
+}
+
 export async function run(args: readonly string[], cwd: string, home = homedir()): Promise<CliResult> {
   const [command, ...rest] = args;
   if (command === undefined || command === 'help' || command === '--help') return { code: 0, stdout: USAGE, stderr: '' };
@@ -441,6 +517,8 @@ export async function run(args: readonly string[], cwd: string, home = homedir()
   if (command === 'view') return runView(rest, cwd, home);
   if (command === 'take') return runTake(rest, cwd, home);
   if (command === 'move') return runMove(rest, cwd, home);
+  if (command === 'pack') return runPack(rest, cwd, home);
+  if (command === 'unpack') return runUnpack(rest, cwd, home);
   if (command === 'review' || command === 'plan') return runReview(rest, cwd, home, command);
   return fail(2, `Unknown command: ${command}\n\n${USAGE}`);
 }

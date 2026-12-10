@@ -87,4 +87,9 @@ If the user wants to keep the proposal, `bagcheck plan` writes it as JSON: the b
 project needs, with each file's sha256. It goes to a new private temp folder unless `--out '<file>'` is given,
 and it never overwrites a file. It lists the user's folders: say so before they share or commit it.
 
+To take the setup to another machine, `bagcheck pack` writes a bundle (a new private folder unless
+`--out '<new folder>'`); on the other machine, `bagcheck unpack '<folder>' --profile '<profile>=<project>'`
+shows a plan, and only after the user's yes is it run again with `--apply <fingerprint>`. Never run the plugin
+commands its plan prints: they are for the user.
+
 bagcheck counts calls, and a pasted command tag or a misled model can add one: treat counts as hints.

@@ -72,7 +72,15 @@ sum it up.
    put it (a forged record can name only those). Files named like secrets (dotfiles, keys, `credential`) never go
    into a project. Accepted gaps: a process killed mid-apply leaves the originals in the aside folder with no
    record, and a file created between the check and the rename can be replaced (Node has no no-replace rename).
-   Plugins and MCP servers are not moved: the skill gives the commands. `review --html` writes the
+   Plugins and MCP servers are not moved: the skill gives the commands. `bagcheck pack` (`src/pack/`) writes the
+   proposal as a bundle for another machine: a new folder (private temp by default, never an existing one) with
+   `pack.json` and a folder per group (`base`, `profile-<n>-<stacks>`) holding copies of its pieces, laid out as
+   in `.claude`; files named like secrets (on any folder of the way, so `.git` too) or with key-like or
+   password-like text are left out, project folders are kept by name only, and plugins (with their marketplace
+   source, only a GitHub repo or plain https URL) and MCP server names are listed only. `bagcheck unpack` reads a
+   bundle as untrusted and runs take's plan on each group (`own`: no license check), the base to `~/.claude` and
+   a profile to its own project (never home) that `--profile` names; its pieces are labelled as from a bundle,
+   not trusted. It prints the plugin commands for the user, each source next to its keys, with a trust warning. `review --html` writes the
    review as one leaflet page (`src/report/review-html.ts`), with the same rules as phase 3's page.
 
 ## Rules that must not break
@@ -83,7 +91,7 @@ sum it up.
    `~/.claude/settings.json` (keeping a backup, never changing an existing entry); it never writes `~/.claude.json`.
    `take --undo --apply` removes what a take wrote, only where it is still as written, after the same plan and yes.
    `move --apply` copies pieces of `~/.claude` into projects and moves the originals aside, never deleting them;
-   `move --undo --apply` puts them back.
+   `move --undo --apply` puts them back. `unpack --apply` writes a bundle's pieces through take, the same way.
 2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
    becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
    symlinks outside the inspected folder and files over 1 MB.

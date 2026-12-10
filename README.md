@@ -159,6 +159,21 @@ in `~/.claude/bagcheck/aside/`, where Claude Code does not load it. Nothing is d
 that are still as written. A piece with a link inside is refused; so is one with key-like text when it would go
 into a project, since a project's `.claude` is often committed. Plugins and MCP servers are not moved.
 
+### Take your setup to another machine
+
+```bash
+node src/cli.ts pack --out ~/bagcheck-bundle               # on this machine
+node src/cli.ts unpack ~/bagcheck-bundle --profile profile-1-rust=~/code/engine   # on the other one
+```
+
+`pack` writes the review's proposal as a new folder: the base and each profile, with copies of their skills,
+commands, subagents and rules. Files named like secrets, or holding key-like text, are left out. It holds your
+own files, so keep it private. `unpack` shows the plan first and writes with `--apply <fingerprint>`, through
+`take`: new files only, recorded in `taken.json`, so `take --undo` removes them. The base goes to `~/.claude`;
+each profile goes to the project you name with `--profile`, and the others are listed. Plugins are not
+installed: the plan prints the `claude plugin marketplace add` and `claude plugin install` commands for you to
+run. MCP servers are listed by name only, since their settings may hold secrets.
+
 ## Inside Claude Code
 
 The folder is also a Claude Code plugin with three skills. `/bagcheck:check` runs `fit --json`, reads the

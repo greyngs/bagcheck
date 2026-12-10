@@ -31,7 +31,7 @@ export { LEDGER_FILE, SETTINGS_FILE } from './target.ts';
 const KIND_DIR: Record<FileKind, string> = { skill: 'skills', command: 'commands', agent: 'agents', rule: 'rules' };
 // Plain names only: a spec ends up in a shell command, so no quotes, `$`, `;`, backticks or spaces.
 // The name may not start with `-`, so it is never read as an option of a printed command.
-const SPEC = /^(?:([\w.@+-]+)\/)?(skill|command|agent|rule|mcp):([\w.@+][\w.@+:-]*)$/;
+const SPEC = /^(?:([\w.@+-]+)\/)?(skill|command|agent|rule|mcp):([\w.@+][\w.@+:/-]*)$/;
 const HOOKS_SPEC = /^(?:([\w.@+-]+)\/)?hooks$/;
 const DEFAULT_MODE = 0o644;
 const NO_PLUGIN_FILES =
@@ -43,7 +43,7 @@ export function parseSpec(text: string): PieceSpec | { error: string } {
   const match = SPEC.exec(text);
   const kind = TAKE_KINDS.find((k) => k === match?.[2]);
   const name = match?.[3];
-  if (kind === undefined || name === undefined) {
+  if (kind === undefined || name === undefined || name.split('/').some((part) => part === '' || part === '.' || part === '..')) {
     return { error: `Not a piece: ${text}. Write kind:name (skill, command, agent, rule or mcp) or hooks, with plugin/ in front if needed.` };
   }
   return { plugin: match?.[1] ?? null, kind, name, text };
@@ -55,6 +55,8 @@ export interface PlanOptions {
   scope: TakeScope;
   /** The home folder for the user scope, the project folder for the project scope. */
   dir: string;
+  /** The user's own files (a bundle made by `pack`): no license to check. */
+  own?: boolean;
 }
 
 function piecesOf(plugin: PluginInspection, kind: FileKind): ListedPiece[] {
@@ -266,6 +268,8 @@ interface PieceInput {
   scope: TakeScope;
   /** The project folder, or the home folder for the user scope. */
   dir: string;
+  /** The user's own files: no license to check. */
+  own: boolean;
   warnings: Set<string>;
   /** Config files that gain entries, by path, read once. */
   configs: Map<string, ConfigState>;
@@ -373,7 +377,7 @@ async function planPiece(input: PieceInput, spec: PieceSpec & { kind: FileKind }
   if (problem !== null) throw new Refused(problem.message);
   const draft = spec.kind === 'skill' ? await draftSkill(reader, plugin, piece, target, base) : await draftFile(reader, plugin, piece, target);
   const license = await licenseOf(reader, plugin.root);
-  await addLicense(reader, spec.kind, target, draft, license);
+  if (input.own !== true) await addLicense(reader, spec.kind, target, draft, license);
   await packageWarning(reader, plugin, draft);
   const contents = new Map<string, Buffer>();
   const files: PlannedFile[] = [...draft.files].map(([from, to]) => {
@@ -384,7 +388,7 @@ async function planPiece(input: PieceInput, spec: PieceSpec & { kind: FileKind }
   });
   draft.warnings.forEach((w) => input.warnings.add(w));
   return {
-    planned: { spec: spec.text, kind: spec.kind, name: piece.name, plugin: plugin.name, version: plugin.version, license: license.name, target, files, rewrites: draft.rewrites, powers: draft.powers },
+    planned: { spec: spec.text, kind: spec.kind, name: piece.name, plugin: plugin.name, version: plugin.version, license: input.own ? null : license.name, ...(input.own ? { own: true } : {}), target, files, rewrites: draft.rewrites, powers: draft.powers },
     contents,
   };
 }
@@ -395,7 +399,7 @@ export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
   const reader = await createReader(inspection.path);
   const base = path.join(path.resolve(opts.dir), '.claude');
   const ledger = path.join(base, LEDGER_FILE);
-  const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, dir: path.resolve(opts.dir), warnings: new Set(), configs: new Map() };
+  const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, dir: path.resolve(opts.dir), own: opts.own === true, warnings: new Set(), configs: new Map() };
   const contents = new Map<string, Buffer>();
   const ledgerProblem = await writeProblem(base, ledger, opts.scope === 'user');
   if (ledgerProblem !== null && !ledgerProblem.exists) throw new Error(`the record of taken pieces cannot be written: ${ledgerProblem.message}`);

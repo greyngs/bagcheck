@@ -25,7 +25,7 @@ function serverLines(piece: PlannedPiece): string[] {
 }
 
 const heading = (what: string, piece: PlannedPiece): string =>
-  `${what} from ${clean(piece.plugin)}${piece.version === null ? '' : ` ${clean(piece.version)}`} (license: "${clean(piece.license ?? 'not stated')}")`;
+  `${what} from ${clean(piece.plugin)}${piece.version === null ? '' : ` ${clean(piece.version)}`} ${piece.own === true ? '(from a bundle)' : `(license: "${clean(piece.license ?? 'not stated')}")`}`;
 
 function fileLines(piece: PlannedPiece): string[] {
   const lines = piece.files.slice(0, MAX_FILES_SHOWN).map((f) => `  + ${clean(f.to)} (${kb(f.bytes)}${f.script ? ', script' : ''})`);
@@ -62,7 +62,7 @@ function configNote(file: string): string {
 }
 
 /** The plan in words: every file that would be created and every line that would change. Nothing is written. */
-export function renderTakePlan(plan: TakePlan): string {
+export function renderTakePlan(plan: TakePlan, withFingerprint = true): string {
   const lines = [
     `Plan to take pieces from ${clean(plan.candidate)}`,
     `Into: ${clean(plan.base)} (${plan.scope === 'user' ? 'every project' : 'this project only'})`,
@@ -119,11 +119,9 @@ export function renderTakePlan(plan: TakePlan): string {
     lines.push('Nothing for bagcheck to write: the commands above are the whole change, and only you run them.');
     return lines.join('\n').trimEnd();
   }
-  lines.push(
-    `The record of taken pieces is updated: ${clean(plan.ledger)}`,
-    `Fingerprint: ${plan.fingerprint}`,
-    'To write exactly this, run the same command with --apply and this fingerprint.',
-  );
+  lines.push(`The record of taken pieces is updated: ${clean(plan.ledger)}`);
+  // Part of a larger plan (unpack), the fingerprint to give is that plan's, not this one's.
+  if (withFingerprint) lines.push(`Fingerprint: ${plan.fingerprint}`, 'To write exactly this, run the same command with --apply and this fingerprint.');
   return lines.join('\n');
 }
 

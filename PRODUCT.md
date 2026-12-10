@@ -56,7 +56,8 @@ speaks about. See the memory note on similar projects (loadout tools, plugvet).
   of writing `~/.claude.json`. `take --undo --apply` removes what a take wrote, only where it is unchanged.
   `move --apply` copies pieces of `~/.claude` into projects and sets the originals aside (never deleted);
   `move --undo --apply` puts them back.
-  `view` and `plan` write one new file of their own.
+  `unpack --apply` recreates a bundle's pieces through take. `view`, `plan` and `pack` write new files of their
+  own.
 - `review` counts calls in the sessions Claude Code keeps; it stores names and counts, never conversation text.
 - Everything read is untrusted data; secrets are kept as names only.
 - Token figures are estimates and must say so.

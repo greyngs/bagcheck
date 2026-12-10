@@ -1,4 +1,4 @@
-import { open, readdir, realpath } from 'node:fs/promises';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { readUserSetup } from '../fit/setup.ts';
 import { errorCode, MAX_WALK_DEPTH } from '../inspect/fs-safe.ts';
@@ -22,7 +22,9 @@ const MOVE_SPEC = /^(skill|command|agent|rule):([\w.@+][\w.@+:/-]*)$/;
 const KINDS: readonly FileKind[] = ['skill', 'command', 'agent', 'rule'];
 const KIND_DIR: Record<FileKind, string> = { skill: 'skills', command: 'commands', agent: 'agents', rule: 'rules' };
 /** File names that may hold secrets or history; they never go into a project, whose `.claude` is often committed. */
-const SENSITIVE_NAME = /^\.(?!DS_Store$)|\.(pem|key|p12|pfx)$|^id_|credential|secret/i;
+const SENSITIVE_NAME = /^\.(?!DS_Store$)|\.(pem|key|p12|pfx)$|^id_|credential|secret|^node_modules$/i;
+/** Text that looks like a password or a login: a URL with one, an assignment, an Authorization value. */
+const CREDENTIAL_LIKE = /:\/\/[^/\s:@]+:[^/\s@]+@|\b(?:password|passwd|pwd|secret|api[_-]?key)\s*[:=]\s*['"]?[^\s'"]{4,}|authorization:\s*(?:bearer|basic)\s+\S{8,}/i;
 
 export function parseMoveSpec(text: string): MoveSpec | { error: string } {
   const match = MOVE_SPEC.exec(text);
@@ -80,7 +82,7 @@ export interface BuiltMove {
 const clashes = (base: string, project: string): boolean => isInside(base, project) || isInside(project, base);
 
 /** Where a listed piece lives, relative to `~/.claude`: its folder for a skill, its file otherwise. */
-const placeOf = (piece: ListedPiece): string => (piece.kind === 'skill' ? path.dirname(piece.path) : piece.path);
+export const placeOf = (piece: ListedPiece): string => (piece.kind === 'skill' ? path.dirname(piece.path) : piece.path);
 /** The name a piece answers to besides its listed name: its folder or file name, and a rule's path in `rules/`. */
 const keysOf = (rel: string): string[] => {
   const noExt = rel.replace(/\.md$/i, '');
@@ -138,27 +140,38 @@ interface Input {
   contents: Map<string, Buffer>;
 }
 
-async function planPiece(input: Input, listed: readonly ListedPiece[], spec: MoveSpec): Promise<MovePiece> {
-  const piece = find(listed, spec);
-  const place = path.join(input.base, placeOf(piece));
-  const problem = await writeProblem(input.base, place, true);
+/**
+ * The files of a piece of `~/.claude` (its folder for a skill), read without following links and within the take
+ * caps. With `shared`, the files are going somewhere others may see (a project, a bundle): files named like secrets
+ * and text that looks like a key are refused.
+ */
+export async function readPieceFiles(base: string, rel: string, kind: FileKind, shared: boolean): Promise<Array<{ from: string; bytes: Buffer; mode: number }>> {
+  const place = path.join(base, rel);
+  const problem = await writeProblem(base, place, true);
   if (problem !== null && !problem.exists) throw new Refused(problem.message);
+  if ((await lstat(place)).isSymbolicLink()) throw new Refused(`${place} is a link; move this piece by hand`);
   const paths: string[] = [];
-  if (spec.kind === 'skill') await walk(place, 1, paths);
+  if (kind === 'skill') await walk(place, 1, paths);
   else paths.push(place);
   let total = 0;
-  const files: MoveFile[] = [];
-  const contents = new Map<string, Buffer>();
+  const out: Array<{ from: string; bytes: Buffer; mode: number }> = [];
   for (const from of paths) {
     const { bytes, mode } = await readFile(from);
     total += bytes.length;
     if (total > MAX_PIECE_BYTES) throw new Refused('it is larger than anything bagcheck moves');
-    // A project's .claude is often committed: what looks like a key, or a file named like one, stays where it is.
-    if (input.projects.length > 0 && SENSITIVE_NAME.test(path.basename(from))) throw new Refused(`${from} is named like a file that holds secrets or history, and a project's .claude is often committed; move it by hand if it does not`);
-    if (input.projects.length > 0 && looksLikeKey(bytes.toString('utf8'))) throw new Refused(`${from} looks like it holds a key, and a project's .claude is often committed; move it by hand if it does not`);
-    files.push({ from, aside: path.join(input.aside, path.relative(input.base, from)), sha256: sha256(bytes), bytes: bytes.length, mode });
-    contents.set(from, bytes);
+    // Every folder on the way counts too: a `.git` inside a skill holds its remote, often with a login.
+    if (shared && path.relative(base, from).split(path.sep).some((part) => SENSITIVE_NAME.test(part))) throw new Refused(`${from} is named like a file that holds secrets or history, and where it goes may be shared or committed; move it by hand if it does not`);
+    if (shared && (looksLikeKey(bytes.toString('utf8')) || CREDENTIAL_LIKE.test(bytes.toString('utf8')))) throw new Refused(`${from} looks like it holds a key or a password, and where it goes may be shared or committed; move it by hand if it does not`);
+    out.push({ from, bytes, mode });
   }
+  return out;
+}
+
+async function planPiece(input: Input, listed: readonly ListedPiece[], spec: MoveSpec): Promise<MovePiece> {
+  const piece = find(listed, spec);
+  const read = await readPieceFiles(input.base, placeOf(piece), spec.kind, input.projects.length > 0);
+  const files: MoveFile[] = read.map((f) => ({ from: f.from, aside: path.join(input.aside, path.relative(input.base, f.from)), sha256: sha256(f.bytes), bytes: f.bytes.length, mode: f.mode }));
+  const contents = new Map(read.map((f) => [f.from, f.bytes]));
   const copies: MovePiece['copies'] = [];
   for (const project of input.projects) {
     const projectBase = path.join(project, '.claude');
