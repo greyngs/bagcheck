@@ -131,8 +131,8 @@ function readLine(usage: Usage, text: string): void {
   noteTime(usage, line.data.timestamp);
 }
 
-/** Reads one transcript up to `maxBytes`; returns the bytes it covered. */
-async function readSession(file: string, maxBytes: number, usage: Usage): Promise<number> {
+/** Calls `onLine` with each line of a transcript, up to `maxBytes`; returns the bytes it covered. Never follows links. */
+export async function forEachLine(file: string, maxBytes: number, onLine: (text: string) => void): Promise<number> {
   const handle = await open(file, READ_FLAGS);
   try {
     const info = await handle.stat();
@@ -146,7 +146,7 @@ async function readSession(file: string, maxBytes: number, usage: Usage): Promis
       lines.close();
     });
     try {
-      for await (const text of lines) readLine(usage, text);
+      for await (const text of lines) onLine(text);
     } finally {
       stream.destroy();
     }
@@ -157,7 +157,7 @@ async function readSession(file: string, maxBytes: number, usage: Usage): Promis
   }
 }
 
-interface Transcript {
+export interface Transcript {
   file: string;
   label: string;
   size: number;
@@ -181,7 +181,7 @@ async function transcriptsIn(own: Reader, label: string, rel: string): Promise<T
 }
 
 /** Every transcript under ~/.claude/projects, newest first. */
-async function transcripts(reader: Reader, warnings: string[]): Promise<Transcript[]> {
+export async function transcripts(reader: Reader, warnings: string[]): Promise<Transcript[]> {
   const all: Transcript[] = [];
   for (const dir of (await listEntries(reader, '.')).filter((e) => e.isDir && !e.isLink)) {
     // One reader per folder: a folder with thousands of sessions must not use up the listing budget of the others.
@@ -221,7 +221,7 @@ export async function readUsage(claudeDir: string, limits: UsageLimits = USAGE_L
     // A file that cannot be read still counts against the limit, so unreadable files cannot make it read more.
     usage.sessions += 1;
     try {
-      left -= await readSession(t.file, Math.min(limits.bytesPerFile, left), usage);
+      left -= await forEachLine(t.file, Math.min(limits.bytesPerFile, left), (text) => readLine(usage, text));
     } catch (err) {
       unread += 1;
       usage.warnings.push(`${t.label}: could not be read (${errorCode(err) ?? 'error'}).`);

@@ -24,7 +24,7 @@ const KIND_DIR: Record<FileKind, string> = { skill: 'skills', command: 'commands
 /** File names that may hold secrets or history; they never go into a project, whose `.claude` is often committed. */
 const SENSITIVE_NAME = /^\.(?!DS_Store$)|\.(pem|key|p12|pfx)$|^id_|credential|secret|^node_modules$/i;
 /** Text that looks like a password or a login: a URL with one, an assignment, an Authorization value. */
-const CREDENTIAL_LIKE = /:\/\/[^/\s:@]+:[^/\s@]+@|\b(?:password|passwd|pwd|secret|api[_-]?key)\s*[:=]\s*['"]?[^\s'"]{4,}|authorization:\s*(?:bearer|basic)\s+\S{8,}/i;
+export const CREDENTIAL_LIKE = /:\/\/[^/\s:@]+:[^/\s@]+@|\b(?:password|passwd|pwd|secret|api[_-]?key)\s*[:=]\s*['"]?[^\s'"]{4,}|authorization:\s*(?:bearer|basic)\s+\S{8,}/i;
 
 export function parseMoveSpec(text: string): MoveSpec | { error: string } {
   const match = MOVE_SPEC.exec(text);

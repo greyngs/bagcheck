@@ -80,6 +80,6 @@ export async function licenseOf(reader: Reader, pluginRoot: string): Promise<Lic
 export const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 
 /** Text that looks like a key: well-known token prefixes, a private key, or a JWT. */
-const KEY_LIKE =
+export const KEY_LIKE =
   /\b(?:sk-[\w-]{8,}|sk_(?:live|test)_\w{8,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abposr]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|glpat-[\w-]{20,}|eyJ[\w-]{10,}\.[\w-]{10,})|-----BEGIN/;
 export const looksLikeKey = (text: string): boolean => KEY_LIKE.test(text);

@@ -13,6 +13,8 @@ import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
 import { renderRules } from './report/rules-text.ts';
 import { renderSuggest } from './report/suggest-text.ts';
+import { findCorrections } from './start/corrections.ts';
+import { renderCorrections } from './report/corrections-text.ts';
 import { buildStartKit, type InstructionsChoice } from './start/kit.ts';
 import { parseStack, startProposal } from './start/start.ts';
 import { renderStart } from './report/start-text.ts';
@@ -76,6 +78,9 @@ Usage:
                                        write it as one kit
   bagcheck start <dir> --undo [--json] [--apply <fingerprint>]
                                        Show what removing the last kit would remove; with --apply, remove it
+  bagcheck corrections [--project <dir>]... [--json]
+                                       Messages in your sessions that may be corrections (after you stopped
+                                       Claude or refused a tool, or opening like one), as short cleaned quotes
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
@@ -723,6 +728,35 @@ async function runStart(rest: readonly string[], cwd: string, home: string): Pro
   }
 }
 
+export function parseCorrectionsArgs(rest: readonly string[]): { projects: string[] | null; json: boolean } | { error: string } {
+  const projects: string[] = [];
+  let json = false;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? '';
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (arg !== '--project') return { error: arg.startsWith('--') ? `Unknown option for corrections: ${arg}` : 'corrections takes no folder; use --project.' };
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) return { error: '--project needs a value.' };
+    projects.push(value);
+    i += 1;
+  }
+  return { projects: projects.length > 0 ? projects : null, json };
+}
+
+async function runCorrections(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseCorrectionsArgs(rest);
+  if ('error' in args) return fail(2, args.error);
+  try {
+    const report = await findCorrections({ home, cwd, projects: args.projects });
+    return { code: 0, stdout: args.json ? safeJson(report) : renderCorrections(report), stderr: '' };
+  } catch (err) {
+    return fail(1, message(err));
+  }
+}
+
 export async function run(args: readonly string[], cwd: string, home = homedir()): Promise<CliResult> {
   const [command, ...rest] = args;
   if (command === undefined || command === 'help' || command === '--help') return { code: 0, stdout: USAGE, stderr: '' };
@@ -736,6 +770,7 @@ export async function run(args: readonly string[], cwd: string, home = homedir()
   if (command === 'rules') return runRules(rest, cwd, home);
   if (command === 'suggest') return runSuggest(rest, cwd, home);
   if (command === 'start') return runStart(rest, cwd, home);
+  if (command === 'corrections') return runCorrections(rest, cwd, home);
   if (command === 'review' || command === 'plan') return runReview(rest, cwd, home, command);
   return fail(2, `Unknown command: ${command}\n\n${USAGE}`);
 }

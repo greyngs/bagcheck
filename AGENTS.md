@@ -121,7 +121,13 @@ sum it up.
    may remove `<project>/.claude/CLAUDE.md` only for an `instructions` entry. `/bagcheck:start` reads each piece
    before proposing it (a sibling may be a cloned repository), adds conventions from siblings' CLAUDE.md files to
    the draft with the user's yes, keeps the kit to about five pieces, and leaves plugin installs to the user.
-   Not built yet: reading the sessions for repeated corrections (owner notes in `docs/start-mode.md`).
+   `bagcheck corrections` (`src/start/corrections.ts`) is the first command that reads the text of the user's own
+   messages: only those typed right after the user stopped Claude or refused a tool (the reason typed with a
+   refusal counts), or that open with a correction cue; never tool results, pasted blocks, messages over 4000
+   characters, meta lines or subagent runs. Each quote is cleaned, has secret-like text, emails, query strings and
+   the home folder removed (wider patterns than elsewhere, run before the shared ones), and is cut to 200
+   characters; at most 40. The `/bagcheck:start` skill judges which are corrections about how Claude works and
+   proposes a CLAUDE.md line (in its own words, never a copied quote) or a hook through `/bagcheck:rules`.
 
 Found by running on real plugins (ECC, the official marketplace): hooks and scripts that read
 `process.env.CLAUDE_PLUGIN_ROOT` without `$` are refused like `${CLAUDE_PLUGIN_ROOT}`; a hooks file's `modules`

@@ -225,6 +225,16 @@ with `--claude-md-from <file>`): the plan shows every file, the CLAUDE.md in ful
 writes it into the project's `.claude` as one kit, never overwriting anything (a project that has a CLAUDE.md
 gets none), and `--undo` removes it while it is still as written. Plugins are printed for you to install.
 
+```bash
+node src/cli.ts corrections                    # what you keep telling Claude, from your sessions
+```
+
+Once you have worked with Claude Code for a while, what you keep correcting is the best evidence of what your
+setup lacks. `corrections` reads the sessions Claude Code keeps and lists the messages you typed right after
+stopping Claude or refusing a tool, and those that open like a correction ("no", "don't", "never"…), as short
+quotes with anything secret-like taken out. It decides nothing: `/bagcheck:start` has Claude keep the real
+corrections and turn each into a CLAUDE.md line or a hook.
+
 ## Inside Claude Code
 
 The folder is also a Claude Code plugin with six skills. `/bagcheck:check` runs `fit --json`, reads the
