@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { stackSources, type Described } from '../fit/applies.ts';
 import { activePlugins, gatherProjects, merge, ownedPlugin, ownedScope, EMPTY, type Owned } from '../fit/fit.ts';
@@ -9,10 +8,9 @@ import { withImplied } from '../fit/stacks.ts';
 import type { FitOptions, InstalledPlugin, Overlap, PieceRef, Project, ScopeSetup } from '../fit/types.ts';
 import { costOf, tokensFor } from '../inspect/cost.ts';
 import type { ListedPiece } from '../inspect/types.ts';
+import { projectOf, realFolders } from './by-project.ts';
 import type { Duplicate, Placement, Profile, ReviewItem, ReviewReport } from './types.ts';
 import { mcpToolName, readUsage, type Usage, type UsageKey } from './usage.ts';
-
-const within = (dir: string, parent: string): boolean => dir === parent || dir.startsWith(parent + path.sep);
 
 /** The names a piece can be called by: its listed name, its file or folder name, and `sub:name` for subfolders. */
 function callNames(piece: ListedPiece): string[] {
@@ -55,7 +53,8 @@ function usesOf(ctx: Context, keys: readonly UsageKey[], skip: (project: string)
   for (const key of new Set(keys)) {
     for (const [folder, count] of ctx.usage.uses.get(key) ?? []) {
       const real = ctx.real.get(folder) ?? folder;
-      const project = real === '' ? undefined : ctx.projects.find((p) => within(real, p.path));
+      const where = projectOf(real, ctx.projects.map((p) => p.path));
+      const project = where === undefined ? undefined : ctx.projects.find((p) => p.path === where);
       if (project !== undefined && skip(project.path)) continue;
       used.uses += count;
       if (project === undefined) used.usedOutside = true;
@@ -150,14 +149,6 @@ function pluginItem(ctx: Context, plugin: InstalledPlugin): ReviewItem {
 function serverItem(ctx: Context, name: string): ReviewItem {
   const base = { kind: 'mcp' as const, name, origin: 'user' as const, path: '~/.claude.json', tokensPerTurn: null, stacks: stacksOf({ name, path: '', description: '' }) };
   return item(ctx, base, usesOf(ctx, [`mcp:${mcpToolName(name)}`]));
-}
-
-/** The real path of each session folder; a folder that is gone keeps its recorded path. */
-async function realFolders(usage: Usage): Promise<Map<string, string>> {
-  const folders = new Set([...usage.uses.values()].flatMap((use) => [...use.keys()]).filter((f) => f !== ''));
-  const real = new Map<string, string>();
-  for (const folder of folders) real.set(folder, await realpath(folder).catch(() => folder));
-  return real;
 }
 
 /** Pieces of the user's projects that share a profile, with what moving them there saves elsewhere. */

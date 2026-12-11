@@ -202,6 +202,20 @@ describe('reviewSetup attribution', () => {
     expect(notes).toEqual([['user', 0], ['web', 1]]);
   });
 
+  test('credits a call in a project nested in another to the nested project', async () => {
+    const mono = await makeTree({ 'package.json': json({ devDependencies: { typescript: '6' } }), 'site/Cargo.toml': '', 'site/src/main.rs': '' });
+    const site = path.join(mono, 'site');
+    const home = await makeTree({
+      '.claude/agents/rust-reviewer.md': '---\nname: rust-reviewer\ndescription: Reviews Rust code\n---\n',
+      '.claude/projects/-site/s.jsonl': lines(toolUse(path.join(site, 'src'), 'Agent', { subagent_type: 'rust-reviewer' })),
+    });
+
+    const report = await reviewSetup({ home, cwd: home, projects: [mono, site] });
+
+    const reviewer = report.items.find((i) => i.name === 'rust-reviewer');
+    expect(reviewer?.usedIn).toEqual([await realpath(site)]);
+  });
+
   test('counts a plugin by its namespaced and bare names', async () => {
     const { web, cli, home } = await setup();
     const installPath = path.join(home, '.claude/plugins/cache/m/kit/1.0.0');
