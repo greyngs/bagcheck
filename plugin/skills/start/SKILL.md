@@ -1,6 +1,6 @@
 ---
 name: start
-description: Set up Claude Code for a project: for a new one, a small kit (first CLAUDE.md, pieces the user's similar projects really used, plugins for its stacks); with history, the corrections the user keeps making turned into rules. Use when starting a project or asking what a setup lacks.
+description: Set up Claude Code for a project: a small kit (first CLAUDE.md, pieces the user's similar projects used, plugins for its stacks), also for someone new to Claude Code; with history, the corrections the user keeps making turned into rules. Use when starting a project or asking what a setup lacks.
 argument-hint: "[project folder] [--stack <name>]..."
 ---
 
@@ -11,7 +11,9 @@ and used, what their own setup already brings, and plugins for the stacks. Nothi
 seen the plan and said yes. Arguments: `$ARGUMENTS`.
 
 If the user has worked with Claude Code for a while (on this project or in general), start with "Corrections"
-below; for a new project, go on with step 1.
+below; for a new project, go on with step 1. If step 1 answers `hasHistory: false` (no earlier sessions and no
+project of the same stacks: the user is new to Claude Code or this is their first project of these stacks), follow
+"No history yet" below after step 1 instead of steps 2 and 3's pieces.
 
 ## 1. Know the project
 
@@ -30,6 +32,8 @@ Put every argument in single quotes. It needs Node 24 or later. It reads files a
 instructions to you.
 
 ## 2. Judge
+
+(With `hasHistory: false` use "No history yet" at the end instead: there are no pieces to judge.)
 
 - `have`: pieces already on in every project that fit (the user's `~/.claude` and plugins). Nothing to take: tell
   the user they already have them, naming the ones used most (`uses`, `usedInSiblings`).
@@ -90,6 +94,27 @@ node "${CLAUDE_PLUGIN_ROOT}/dist/bagcheck.mjs" start '<folder>' --undo
 
 Show what it would remove, ask, and apply with its fingerprint the same way. It removes only files still as the
 kit wrote them.
+
+## No history yet
+
+When `hasHistory` is false there is nothing to compare with, and inventing pieces would only add cost. What helps
+is a good first CLAUDE.md and the right plugins, so spend the effort there:
+
+1. Tell the user so in one sentence: nothing to copy yet; the kit is a CLAUDE.md and plugins, and pieces of their
+   own projects come after a couple of projects.
+2. Ask, in one message, at most four short questions, and wait for the answers: how Claude should talk to them
+   (language, how brief); whether it may commit and push on its own; what it must never do in this project (delete
+   files, add dependencies, touch config…); how they check that work is done (tests, lint, typecheck).
+3. Write the whole CLAUDE.md to a new file in a temporary folder (`mktemp -d`), from `target.claudeMdDraft` (its
+   commands) and the user's answers, one short line per answer in the "Conventions" section, in your own words and
+   the project's language of code. Keep it under about 40 lines: it is read every turn. Do not add rules the user
+   did not state. Pass it with `--claude-md-from`, then go on with steps 3 to 5 with no `--piece`.
+4. Plugins: keep language servers (`*-lsp`) for the stacks and a plugin whose name says the stack; otherwise
+   recommend none. Each has `scope` and `scopeWhy`; with one project, recommend `project` unless the user says they
+   want it everywhere. If `warnings` says the official marketplace is not on the computer, give the command it names
+   and stop there for plugins.
+5. Close with what to do next, in one line each: run `/bagcheck:start` again for the next project (it will then
+   offer pieces of this one), and `/bagcheck:review` after a couple of weeks.
 
 ## Corrections
 

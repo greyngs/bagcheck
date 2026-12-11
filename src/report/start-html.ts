@@ -60,7 +60,7 @@ function head(page: Page): string {
 <div class="intro"><div class="readme"><h2>This leaflet shows where each piece would live.</h2><ul>
 <li><b>Global</b> (<code>~/.claude</code>) loads in every project you open, and costs tokens in each one.</li>
 <li><b>This project</b> (<code>.claude/</code> in its folder) loads only here, and travels with the repository when it is committed.</li>
-<li>Nothing was written or installed: bagcheck only read files. Token figures are estimates.</li></ul></div>
+<li>Nothing was written or installed: bagcheck only read files. Token figures are estimates.</li>${page.report.hasHistory ? '' : '<li>No earlier sessions or projects of the same stacks were found, so there is nothing to compare with yet: this is a first CLAUDE.md and plugins for its stacks.</li>'}</ul></div>
 <nav class="contents" aria-label="Contents"><h2>What is in this leaflet</h2><ol>
 <li><a href="#map">Where things live</a></li><li><a href="#tree">The folders</a></li><li><a href="#plugins">Plugins and their scope</a></li><li><a href="#other">Other information</a></li></ol></nav></div>`;
 }

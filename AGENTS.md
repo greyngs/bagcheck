@@ -126,6 +126,9 @@ sum it up.
    with a `project` or `local` scope, `fit/plugins.ts` `readInstallScopes`) and proposed. Each suggested plugin carries
    a scope hint (`scopeFor`): `user` only when every project of the user, at least three with the new one, is about its
    stacks; the install command is printed with `--scope`.
+   `hasHistory` is false when there are no sessions and no project of the same stacks: the report says so, a missing
+   marketplace copy gets a plain message with the command that adds it, and the skill's "No history yet" path asks the
+   user a few questions to write a first CLAUDE.md instead of judging pieces that do not exist.
    `bagcheck corrections` (`src/start/corrections.ts`) is the first command that reads the text of the user's own
    messages: only those typed right after the user stopped Claude or refused a tool (the reason typed with a
    refusal counts), or that open with a correction cue; never tool results, pasted blocks, messages over 4000

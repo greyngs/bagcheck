@@ -231,6 +231,11 @@ load, and cost tokens, in projects that have no use for it. `--html` writes all 
 global, what this folder already holds (including plugins installed for it alone) and what is proposed, as
 columns and as the folders Claude Code reads. It is only a hint: the match is by words.
 
+If you are new to Claude Code, or this is your first project of these stacks, there is nothing of yours to compare
+with (`hasHistory: false`): `start` says so, and the kit is a first CLAUDE.md and plugins for the stacks. The skill
+asks a few short questions (how Claude should talk to you, whether it may commit, what it must never do, how you
+check the work) and writes them into that CLAUDE.md; pieces of your own projects are offered from the next project.
+
 ```bash
 node src/cli.ts corrections                    # what you keep telling Claude, from your sessions
 ```

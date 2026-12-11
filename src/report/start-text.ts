@@ -25,6 +25,9 @@ export function renderStart(report: StartReport): string {
     `Starting kit for ${clean(target.path)}`,
     `Stacks: ${stacks(target.stacks)}${target.declared.length > 0 ? ` (given: ${target.declared.join(', ')})` : ''}. CLAUDE.md: ${target.hasInstructions ? 'yes' : 'none yet'}.`,
     `Read from ${plural(report.window.sessions, 'session')} Claude Code keeps. Nothing was written. Token counts are estimates.`,
+    ...(report.hasHistory
+      ? []
+      : ['', 'No earlier sessions or projects of the same stacks were found, so there is nothing to compare with yet.', 'This is a first CLAUDE.md and plugins for its stacks; pieces of your other projects come once you have some.']),
     '',
     `Your projects of the same stacks (${report.siblings.length}):`,
     ...(report.siblings.length === 0

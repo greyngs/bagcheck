@@ -16,6 +16,7 @@ import type { FileKind } from '../take/types.ts';
 /** Most pieces of each list; a kit is meant to be small, and Claude picks from these. */
 const MAX_PIECES = 40;
 const MAX_PLUGINS = 10;
+const ADD_MARKETPLACE = 'claude plugin marketplace add anthropics/claude-plugins-official';
 /** Fewest projects, the new one included, before a plugin is suggested for every project: less is too thin to say. */
 const MIN_PROJECTS_FOR_USER_SCOPE = 3;
 
@@ -99,6 +100,11 @@ export interface StartReport {
     plugins: TargetPlugin[];
   };
   window: ReviewWindow;
+  /**
+   * Whether there is anything to compare with: sessions Claude Code kept, or another project of the same stacks.
+   * False for someone who has just started: the proposal is then the CLAUDE.md draft and plugins alone.
+   */
+  hasHistory: boolean;
   siblings: Sibling[];
   /** Pieces of sibling projects that fit the new one, about its stacks first, then by uses. */
   pieces: KitPiece[];
@@ -264,7 +270,11 @@ export async function startProposal(opts: StartOptions): Promise<StartReport> {
       // The new folder may have no marker yet; its stacks were given, so that warning says nothing new.
       warnings.push(...found.warnings.filter((w) => !w.includes('no stack marker found')));
     } catch (err) {
-      warnings.push(`Plugin suggestions were left out: ${err instanceof Error ? err.message : 'the marketplace could not be read'}`);
+      warnings.push(
+        errorCode(err) === 'ENOENT' && opts.from === null
+          ? `The official plugin marketplace is not on this computer yet, so no plugins are suggested. Claude Code adds it by itself; if it is missing, \`${ADD_MARKETPLACE}\` adds it. Then run this again.`
+          : `Plugin suggestions were left out: ${err instanceof Error ? err.message : 'the marketplace could not be read'}`,
+      );
     }
   }
 
@@ -280,6 +290,7 @@ export async function startProposal(opts: StartOptions): Promise<StartReport> {
       plugins: placed,
     },
     window: review.window,
+    hasHistory: review.window.sessions > 0 || siblings.length > 0,
     siblings,
     pieces: pieces.slice(0, MAX_PIECES),
     have: have.slice(0, MAX_PIECES),

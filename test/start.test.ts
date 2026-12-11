@@ -135,7 +135,7 @@ describe('startProposal', () => {
 
     expect(report.plugins).toBeNull();
     expect(report.pieces.length).toBeGreaterThan(0);
-    expect(report.warnings.join('\n')).toMatch(/Plugin suggestions were left out/);
+    expect(report.warnings.join('\n')).toMatch(/official plugin marketplace is not on this computer/);
   });
 
   test('gives each piece a folder and spec that take can plan as one kit', async () => {
@@ -266,5 +266,35 @@ describe('start kit', () => {
 
     expect(forged.stderr).toMatch(/No kit applied by start/);
     expect(wrong.stderr).toMatch(/not the one you saw/);
+  });
+});
+
+describe('someone with no history', () => {
+  test('gets a CLAUDE.md draft, says there is nothing to compare, and explains a missing marketplace', async () => {
+    const home = await makeTree({});
+    const target = await makeTree({ 'package.json': json({ scripts: { test: 'vitest' }, devDependencies: { typescript: '6' } }) });
+
+    const report = await startProposal({ home, cwd: target, target, stacks: [], projects: [], from: null });
+
+    expect(report).toMatchObject({ hasHistory: false, siblings: [], pieces: [], have: [], plugins: null });
+    expect(report.target.claudeMdDraft).toContain('npm test');
+    const text = report.warnings.join('\n');
+    expect(text).toContain('claude plugin marketplace add anthropics/claude-plugins-official');
+    expect(text).not.toContain('ENOENT');
+  });
+
+  test('does not blame the official marketplace when a folder given with --from is missing', async () => {
+    const home = await makeTree({});
+    const target = await makeTree({ 'package.json': json({ devDependencies: { typescript: '6' } }) });
+
+    const report = await startProposal({ home, cwd: target, target, stacks: [], projects: [], from: path.join(home, 'nowhere') });
+
+    expect(report.warnings.join('\n')).not.toContain('official plugin marketplace is not on this computer');
+  });
+
+  test('has history once a project of the same stacks exists', async () => {
+    const { web, home, target } = await setup();
+    const report = await startProposal({ home, cwd: home, target, stacks: ['typescript'], projects: [web], from: null });
+    expect(report.hasHistory).toBe(true);
   });
 });
