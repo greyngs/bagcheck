@@ -4,7 +4,7 @@ Build your Claude Code setup knowing what each piece does and what it costs. It 
 the moment someone recommends a plugin and you install all of it.
 
 > Status: first versions of everything below: inspect, fit, the HTML view, take (and undo), review, move, pack
-> and unpack, rules into hooks, and suggestions from the official marketplace. Tested on ECC (314 skills, 27 hooks)
+> and unpack, rules into hooks, suggestions from the official marketplace, and a starter kit for new projects. Tested on ECC (314 skills, 27 hooks)
 > and the plugins of the official marketplace.
 
 ## Inspect before you install
@@ -208,16 +208,34 @@ stacks your projects do not use, and lists the rest that mention your stacks, wi
 install command, and `bagcheck fit <folder>` for those whose files are in the copy. Plugins kept in another
 repository are fetched only on install, so bagcheck says it has not read them.
 
+## Start a new project
+
+```bash
+node src/cli.ts start ~/code/new-app --stack nextjs --stack typescript    # what it could start with
+node src/cli.ts start ~/code/new-app --piece agent:db-reviewer --claude-md  # the plan for that kit
+node src/cli.ts start ~/code/new-app --undo                               # remove the last kit
+```
+
+A new project needs little: a short CLAUDE.md that says how to build and test it, and the few pieces that earn
+their place. `start` reads the project's files (or the stacks you give) and lists the pieces in the `.claude` of
+your projects of the same stacks, with how often you used each there; what your own setup already brings to every
+project; plugins of the official marketplace for its stacks; and the commands its files show, with a first
+CLAUDE.md built from them. Choose pieces with `--piece` and the CLAUDE.md with `--claude-md` (or your edited copy
+with `--claude-md-from <file>`): the plan shows every file, the CLAUDE.md in full, and a fingerprint. `--apply`
+writes it into the project's `.claude` as one kit, never overwriting anything (a project that has a CLAUDE.md
+gets none), and `--undo` removes it while it is still as written. Plugins are printed for you to install.
+
 ## Inside Claude Code
 
-The folder is also a Claude Code plugin with five skills. `/bagcheck:check` runs `fit --json`, reads the
+The folder is also a Claude Code plugin with six skills. `/bagcheck:check` runs `fit --json`, reads the
 result as data, judges which rule topics are real clashes, and recommends: install all of it, take some
 pieces, or skip it. It never installs or changes anything. `/bagcheck:take` shows the plan for the pieces you
 choose and applies it only after your yes. `/bagcheck:review` runs `review --json`, checks what word matching
 gets wrong, and recommends what to move, what to drop and which duplicates to resolve; after your yes it moves
 the pieces you agree to with `bagcheck move`. `/bagcheck:rules` finds rules a hook could enforce, says which
 ones really should be, and adds the hook for those after your yes. `/bagcheck:suggest` finds plugins for your
-stacks, checks the ones worth a look with `fit`, and recommends a few.
+stacks, checks the ones worth a look with `fit`, and recommends a few. `/bagcheck:start` builds a small starter
+kit for a new project from your other projects and the marketplace, and writes it after your yes.
 
 Install it from its marketplace, in a terminal:
 
@@ -236,7 +254,7 @@ claude --plugin-dir ~/path/to/bagcheck/plugin
 ```
 
 Then, in a session: `/bagcheck:check ~/.claude/plugins/marketplaces/<name>`, `/bagcheck:review`,
-`/bagcheck:rules` or `/bagcheck:suggest`. The skill runs
+`/bagcheck:rules`, `/bagcheck:suggest` or `/bagcheck:start`. The skill runs
 `dist/bagcheck.mjs`, one bundled file that needs only Node 24 or later. The plugin lives in `plugin/`, apart from
 the sources, so installing it copies only the skills and that file (no `node_modules`, no `src/`).
 

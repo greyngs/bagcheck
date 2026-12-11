@@ -105,6 +105,23 @@ sum it up.
    for the marketplace (from `known_marketplaces.json`), never one the manifest claims; `added: false` says the
    user must add it first. Plugins whose names say the stack (and `-lsp`) rank first. `/bagcheck:suggest` judges
    the word matches and runs `fit`.
+8. **Start a project** (first version): `bagcheck start <dir>` (`src/start/`) proposes a starter kit for a new or
+   empty project. Stacks come from its files or `--stack`. It lists the pieces in the `.claude` of the user's
+   projects that share stacks (siblings), with their uses there (`review/by-project.ts` credits each session to
+   the deepest project holding it), the user-scope pieces and plugins that already reach it (`have`), `suggest`'s
+   plugins for its stacks, the commands its files show and a first CLAUDE.md draft (`claude-md.ts`: built only
+   from fixed text and the cleaned folder name, never from read text). A project holding the folder is not a
+   sibling: its `.claude` already applies. `start --piece kind:name... --claude-md|--claude-md-from <file>` plans
+   the chosen pieces (only ones the proposal lists) and a new `.claude/CLAUDE.md` as one kit through take's
+   `buildKitPlan` (several folders, one fingerprint, sorted so changing use counts do not change it) and applies
+   it on `--apply`. The CLAUDE.md is a take kind of its own (`instructions`, `src/take/instructions.ts`): only in
+   a project with no CLAUDE.md (root or `.claude`), at most 16 KB, refused with control, format or separator
+   characters or key-like text, and printed whole in the plan. The record marks a kit's pieces with the time it
+   was applied; `start --undo` removes the last kit (the mark must be an ISO time, at most 50 entries), and undo
+   may remove `<project>/.claude/CLAUDE.md` only for an `instructions` entry. `/bagcheck:start` reads each piece
+   before proposing it (a sibling may be a cloned repository), adds conventions from siblings' CLAUDE.md files to
+   the draft with the user's yes, keeps the kit to about five pieces, and leaves plugin installs to the user.
+   Not built yet: reading the sessions for repeated corrections (owner notes in `docs/start-mode.md`).
 
 Found by running on real plugins (ECC, the official marketplace): hooks and scripts that read
 `process.env.CLAUDE_PLUGIN_ROOT` without `$` are refused like `${CLAUDE_PLUGIN_ROOT}`; a hooks file's `modules`
@@ -121,7 +138,8 @@ guessed.
    `~/.claude/settings.json` (keeping a backup, never changing an existing entry); it never writes `~/.claude.json`.
    `take --undo --apply` removes what a take wrote, only where it is still as written, after the same plan and yes.
    `move --apply` copies pieces of `~/.claude` into projects and moves the originals aside, never deleting them;
-   `move --undo --apply` puts them back. `unpack --apply` writes a bundle's pieces through take, the same way.
+   `move --undo --apply` puts them back. `unpack --apply` writes a bundle's pieces through take, the same way,
+   and so does `start --apply`, which may also create a project's `.claude/CLAUDE.md` when it has none.
 2. **Everything read is untrusted.** Manifests are validated with Zod (`src/inspect/manifest.ts`); a bad file
    becomes a warning, never a crash. All reads go through `src/inspect/fs-safe.ts`, which refuses paths and
    symlinks outside the inspected folder and files over 1 MB.

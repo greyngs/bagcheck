@@ -40,8 +40,8 @@ speaks about. See the memory note on similar projects (loadout tools, plugvet).
 ## Operating Context
 
 - Run from a terminal (`bagcheck inspect | fit | view | take <folder>`, `bagcheck review | plan | move | pack |
-  unpack | rules | suggest`) or from Claude Code through the `/bagcheck:check`, `/bagcheck:take`,
-  `/bagcheck:review`, `/bagcheck:rules` and `/bagcheck:suggest` skills, which run the CLI and have
+  unpack | rules | suggest | start`) or from Claude Code through the `/bagcheck:check`, `/bagcheck:take`,
+  `/bagcheck:review`, `/bagcheck:rules`, `/bagcheck:suggest` and `/bagcheck:start` skills, which run the CLI and have
   Claude judge the evidence.
 - Inputs are folders on disk: a plugin, a marketplace Claude Code already downloaded
   (`~/.claude/plugins/marketplaces/`), or a cloned repository.
