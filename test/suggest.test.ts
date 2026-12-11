@@ -22,7 +22,7 @@ async function setup() {
   const home = await makeTree({
     '.claude/plugins/marketplaces/claude-plugins-official/.claude-plugin/marketplace.json': json(MARKET),
     '.claude/plugins/marketplaces/claude-plugins-official/plugins/typescript-lsp/.claude-plugin/plugin.json': json({ name: 'typescript-lsp' }),
-    '.claude/plugins/known_marketplaces.json': json({ 'claude-plugins-official': { lastUpdated: '2026-12-01T00:00:00Z' } }),
+    '.claude/plugins/known_marketplaces.json': json({ 'claude-plugins-official': { lastUpdated: '2026-12-01T12:00:00Z' } }),
     '.claude/settings.json': json({ enabledPlugins: { 'have-it@claude-plugins-official': true } }),
   });
   return { home, project };

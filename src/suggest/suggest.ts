@@ -108,7 +108,14 @@ async function registration(plugins: string, folder: string, fallback: string | 
   } catch {
     // No ~/.claude/plugins: nothing is registered.
   }
-  const date = (value: string | undefined) => (value !== undefined && DATE.test(value) ? value.slice(0, 10) : null);
+  // The day on this computer's clock: a refresh late in the evening is not shown as the next day.
+  const date = (value: string | undefined): string | null => {
+    if (value === undefined || !DATE.test(value)) return null;
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime())) return value.slice(0, 10);
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+  };
   if (isDefault) return { name: OFFICIAL, added: Object.hasOwn(known, OFFICIAL), updated: date(known[OFFICIAL]?.lastUpdated) };
   for (const [name, entry] of Object.entries(known)) {
     if (!SAFE_NAME.test(name) || entry.installLocation === undefined) continue;
