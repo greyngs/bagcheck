@@ -72,6 +72,7 @@ export function renderTakePlan(plan: TakePlan, withFingerprint = true): string {
     plan.configEdits.length > 0
       ? 'Nothing has been written. Files are only created; a config file only gains entries, after a copy of it is kept.'
       : 'Nothing has been written. Files are only created, never overwritten.',
+    ...(plan.pieces.some((p) => p.files.length > 0 && p.kind !== 'instructions') ? ['Files are listed, not their text: read a piece before you agree to take it.'] : []),
     '',
   ];
   for (const piece of plan.pieces) {
