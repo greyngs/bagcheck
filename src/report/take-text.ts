@@ -7,6 +7,8 @@ const MAX_FILES_SHOWN = 200;
 const MAX_POWER_CHARS = 2500;
 const MAX_LINE_CHARS = 2000;
 const MAX_REWRITES_SHOWN = 30;
+/** Hook commands are written out whole in the entry below, so the summary and the changes show their start. */
+const MAX_HOOK_LINE_CHARS = 300;
 
 const kb = (bytes: number): string => (bytes < 1024 ? `${num(bytes)} B` : `${num(Math.round(bytes / 1024))} KB`);
 
@@ -39,13 +41,14 @@ function hookLines(piece: PlannedPiece): string[] {
   if (hooks === undefined) return [];
   const lines = [
     '  ! Once added they run on their own, as you, without asking, in every session they apply to:',
-    ...piece.powers.map((p) => `      ${cleanUpTo(p, MAX_POWER_CHARS)}`),
+    ...piece.powers.map((p) => `      ${cleanUpTo(p, MAX_HOOK_LINE_CHARS)}`),
     ...fileLines(piece),
     ...(piece.files.some((f) => f.script) ? ['  The scripts above are not shown here: bagcheck refuses ones that download or need the plugin, but read them before saying yes.'] : []),
   ];
   if (hooks.changed.length > 0) {
     lines.push('  Commands changed so they run the copies instead of the plugin:');
-    for (const c of hooks.changed) lines.push(`      - ${cleanUpTo(c.before, MAX_LINE_CHARS)}`, `      + ${cleanUpTo(c.after, MAX_LINE_CHARS)}`);
+    for (const c of hooks.changed) lines.push(`      - ${cleanUpTo(c.before, MAX_HOOK_LINE_CHARS)}`, `      + ${cleanUpTo(c.after, MAX_HOOK_LINE_CHARS)}`);
+    if (hooks.changed.some((c) => c.after.length > MAX_HOOK_LINE_CHARS)) lines.push('      (each command is written out whole in the entry below)');
   }
   // Printed as it is: safeJson escapes every control character, and the user approves exactly this.
   const byEvent = new Map<string, unknown[]>();

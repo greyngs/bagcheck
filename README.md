@@ -3,7 +3,9 @@
 Build your Claude Code setup knowing what each piece does and what it costs. It starts where setups go wrong:
 the moment someone recommends a plugin and you install all of it.
 
-> Status: first versions of all 5 phases: the inspector, the fit with your setup, the HTML view, taking pieces, and reviewing your own setup.
+> Status: first versions of everything below: inspect, fit, the HTML view, take (and undo), review, move, pack
+> and unpack, rules into hooks, and suggestions from the official marketplace. Tested on ECC (314 skills, 27 hooks)
+> and the plugins of the official marketplace.
 
 ## Inspect before you install
 
@@ -14,7 +16,8 @@ node src/cli.ts inspect <folder> --json
 
 For each plugin it reports:
 
-- **What it brings**: skills, commands, subagents, hooks, MCP and LSP servers, rule files, install scripts.
+- **What it brings**: skills, commands, subagents, hooks, MCP and LSP servers, rule files, install scripts,
+  and app code (hooks modules the desktop app runs).
 - **What it costs every turn**: the names and descriptions Claude Code lists before you type, and how many
   of them keep their description within the skill listing budget (about 1% of the context window).
 - **What runs on its own**: each hook, the event that fires it, which tools it watches, the script it runs,
@@ -216,10 +219,14 @@ the pieces you agree to with `bagcheck move`. `/bagcheck:rules` finds rules a ho
 ones really should be, and adds the hook for those after your yes. `/bagcheck:suggest` finds plugins for your
 stacks, checks the ones worth a look with `fit`, and recommends a few.
 
-Install it from its marketplace, in a Claude Code session:
+Install it from its marketplace, in a terminal:
 
+```bash
+claude plugin marketplace add greyngs/bagcheck
 ```
-/plugin install bagcheck --marketplace greyngs/bagcheck
+
+```bash
+claude plugin install bagcheck@bagcheck
 ```
 
 Or load a local copy for one session:
@@ -228,7 +235,8 @@ Or load a local copy for one session:
 claude --plugin-dir ~/path/to/bagcheck
 ```
 
-Then, in the session: `/bagcheck:check ~/.claude/plugins/marketplaces/<name>`. The skill runs
+Then, in a session: `/bagcheck:check ~/.claude/plugins/marketplaces/<name>`, `/bagcheck:review`,
+`/bagcheck:rules` or `/bagcheck:suggest`. The skill runs
 `dist/bagcheck.mjs`, one bundled file that needs only Node 24 or later.
 
 ## Development

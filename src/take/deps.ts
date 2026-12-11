@@ -2,8 +2,9 @@ import path from 'node:path';
 
 /** `${CLAUDE_PLUGIN_ROOT}/some/path`: the path is what the piece needs from its plugin. */
 const ROOT_REF = /\$\{CLAUDE_PLUGIN_ROOT\}\/([\w.\-/@+]+)|\$CLAUDE_PLUGIN_ROOT\/([\w.\-/@+]+)/g;
-const ANY_ROOT = /\$\{?CLAUDE_PLUGIN_ROOT\}?/;
-const PLUGIN_DATA = /\$\{?CLAUDE_PLUGIN_DATA\}?/;
+// Any mention, not only `${...}`: code also reads them as `process.env.CLAUDE_PLUGIN_ROOT` or `os.environ[...]`.
+const ANY_ROOT = /\bCLAUDE_PLUGIN_ROOT\b/;
+const PLUGIN_DATA = /\bCLAUDE_PLUGIN_DATA\b/;
 const SCRIPT_EXT = /\.(?:js|mjs|cjs|ts|py|sh|bash|zsh|ps1|rb)$/i;
 const JS_EXT = /\.(?:js|mjs|cjs|ts)$/i;
 // require('./x'), import x from './x', import('./x'), import './x'; anchored on the quote so it stays linear.

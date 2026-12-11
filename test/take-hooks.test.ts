@@ -73,6 +73,19 @@ describe('take hooks: plan', () => {
     expect(await commandFor("sh '${CLAUDE_PLUGIN_ROOT}/s.sh'")).toMatch(/single quotes/);
   });
 
+  test('refuses a hook or script that reads CLAUDE_PLUGIN_ROOT from the environment, and keeps the plan short', async () => {
+    const inline = `node -e "const r=process.env.CLAUDE_PLUGIN_ROOT;${'x'.repeat(2000)}"`;
+    expect(await reasonFor(one(inline))).toMatch(/^a hook uses CLAUDE_PLUGIN_ROOT in a way bagcheck cannot point at a copy: .{1,210}…$/);
+    expect(await reasonFor(one('node ${CLAUDE_PLUGIN_ROOT}/s.js'), { 's.js': "const root = process.env['CLAUDE_PLUGIN_ROOT'];\n" })).toMatch(/uses CLAUDE_PLUGIN_ROOT/);
+    expect(await reasonFor(one('python3 ${CLAUDE_PLUGIN_ROOT}/s.py'), { 's.py': "import os\nos.environ['CLAUDE_PLUGIN_DATA']\n" })).toMatch(/CLAUDE_PLUGIN_DATA/);
+  });
+
+  test('refuses a plugin whose hooks file names app code modules, and inspect lists them', async () => {
+    const folder = await plugin(HOOKS, { 'hooks/hooks.json': json({ modules: ['./register.tsx'], hooks: HOOKS }), 'hooks/register.tsx': 'export {};\n' });
+    expect((await plan(folder, await makeTree({}))).plan.refused[0]?.reason).toMatch(/app code \(hooks modules\)/);
+    expect((await run(['inspect', folder], folder, folder)).stdout).toMatch(/App code .*: \.\/register\.tsx/);
+  });
+
   test('refuses a reference to the plugin folder itself or above it', async () => {
     expect(await reasonFor(one('rm -rf ${CLAUDE_PLUGIN_ROOT}/..'))).toMatch(/not a file or folder inside its plugin/);
     expect(await reasonFor(one('ls ${CLAUDE_PLUGIN_ROOT}/.'))).toMatch(/not a file or folder inside its plugin/);

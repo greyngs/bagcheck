@@ -22,6 +22,8 @@ const HOOK_KEYS: ReadonlyMap<string, readonly string[]> = new Map([
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest']);
 /** Events whose command hooks can allow or block a tool call. */
 const DECIDING_EVENTS = new Set(['PreToolUse', 'PermissionRequest']);
+const MAX_SHOWN_COMMAND = 200;
+
 /** `${CLAUDE_PLUGIN_ROOT}/<ref>` with its position, so the quoting around it can be read. */
 const ROOT_REF = /\$\{CLAUDE_PLUGIN_ROOT\}\/([\w.\-/@+]+)|\$CLAUDE_PLUGIN_ROOT\/([\w.\-/@+]+)/g;
 // Punctuation that ends a sentence rather than a path, as in deps.ts.
@@ -254,7 +256,7 @@ async function collect(ctx: Context, events: Readonly<Record<string, unknown>>, 
           const rewritten = rewriteCommand(ctx, command, folder);
           for (const ref of rewritten.refs) await addRef(ctx, ref);
           after = rewritten.after;
-          if (usesPluginRoot(after)) throw new Refused(`a hook uses CLAUDE_PLUGIN_ROOT in a way bagcheck cannot point at a copy: ${command}`);
+          if (usesPluginRoot(after)) throw new Refused(`a hook uses CLAUDE_PLUGIN_ROOT in a way bagcheck cannot point at a copy: ${command.length > MAX_SHOWN_COMMAND ? `${command.slice(0, MAX_SHOWN_COMMAND)}…` : command}`);
           if (after !== command) out.changed.push({ before: command, after });
         }
         // Rebuilt from the checked keys only, in a fixed order.

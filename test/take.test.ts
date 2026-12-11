@@ -264,3 +264,22 @@ describe('take --apply', () => {
     await expect(stat(path.join(project, '.claude/commands/commit.md'))).rejects.toThrow();
   });
 });
+
+describe('take: names that one disk would see as one', () => {
+  test('refuses a piece whose file differs from another piece only in case', async () => {
+    const market = await makeTree({
+      '.claude-plugin/marketplace.json': json({ name: 'm', plugins: [{ name: 'a', source: './a' }, { name: 'b', source: './b' }] }),
+      'a/.claude-plugin/plugin.json': json({ name: 'a', license: 'MIT' }),
+      'a/LICENSE': 'MIT\n',
+      'a/skills/Notes/SKILL.md': skill('Notes', 'Take notes.'),
+      'b/.claude-plugin/plugin.json': json({ name: 'b', license: 'MIT' }),
+      'b/LICENSE': 'MIT\n',
+      'b/skills/notes/SKILL.md': skill('notes', 'Take notes too.'),
+    });
+
+    const { plan: built } = await buildPlan({ candidate: market, specs: [spec('a/skill:Notes'), spec('b/skill:notes')], scope: 'project', dir: await makeTree({}) });
+
+    expect(built.pieces.map((p) => p.spec)).toEqual(['a/skill:Notes']);
+    expect(built.refused[0]?.reason).toMatch(/same place as a\/skill:Notes|but for case/);
+  });
+});

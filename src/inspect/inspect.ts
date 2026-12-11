@@ -79,19 +79,35 @@ function report<T>(reader: Reader, parsed: Parsed<T> | null, file: string, what:
   return parsed.items;
 }
 
-async function readHooks(reader: Reader, root: string, manifest: PluginManifest | null): Promise<HookSummary[]> {
+const MAX_MODULES = 50;
+const MAX_MODULE_CHARS = 200;
+
+/** A hooks file's `modules` (code the desktop app runs), and the rest of it, which holds hook events. */
+function splitModules(raw: unknown): { modules: string[]; rest: unknown } {
+  if (!isRecord(raw) || !Object.hasOwn(raw, 'modules')) return { modules: [], rest: raw };
+  const { modules, ...rest } = raw;
+  const list = Array.isArray(modules) ? modules.filter((m): m is string => typeof m === 'string').slice(0, MAX_MODULES) : [];
+  return { modules: list.map((m) => m.slice(0, MAX_MODULE_CHARS)), rest };
+}
+
+async function readHooks(reader: Reader, root: string, manifest: PluginManifest | null): Promise<{ hooks: HookSummary[]; modules: string[] }> {
   const files = await unique(reader, [within(root, 'hooks/hooks.json'), ...pathsOf(manifest?.hooks).map((p) => within(root, p))]);
   const found: HookSummary[] = [];
+  const modules: string[] = [];
   for (const file of files) {
     const raw = await readJson(reader, file);
-    if (raw !== undefined) found.push(...summarizeHooks(report(reader, parseHookEvents(raw), file, 'hooks'), file));
+    if (raw === undefined) continue;
+    const split = splitModules(raw);
+    modules.push(...split.modules);
+    if (isRecord(split.rest) && Object.keys(split.rest).length === 0) continue;
+    found.push(...summarizeHooks(report(reader, parseHookEvents(split.rest), file, 'hooks'), file));
   }
   const inline = inlineOf(manifest?.hooks);
   if (inline !== null) {
     const source = within(root, PLUGIN_MANIFEST);
     found.push(...summarizeHooks(report(reader, parseHookEvents(inline), source, 'hooks'), source));
   }
-  return found;
+  return { hooks: found, modules };
 }
 
 /** The JSON of a server config file and of the files or inline value its manifest field names. */
@@ -202,6 +218,7 @@ export async function inspectPlugin(reader: Reader, root: string, hint: Hint): P
   const commandDirs = await unique(reader, [within(root, 'commands'), ...local(manifest?.commands)]);
   const agentDirs = await unique(reader, [within(root, 'agents'), ...local(manifest?.agents)]);
   const { mcp, lsp } = await readServers(reader, root, manifest);
+  const hooks = await readHooks(reader, root, manifest);
   return {
     kind: hint.kind,
     name: manifest?.name ?? hint.name,
@@ -213,10 +230,11 @@ export async function inspectPlugin(reader: Reader, root: string, hint: Hint): P
     commands: onePerFile(await readMarkdownPieces(reader, commandDirs, 'command')),
     agents: onePerFile(await readMarkdownPieces(reader, agentDirs, 'agent')),
     rules: await readRules(reader, within(root, 'rules')),
-    hooks: await readHooks(reader, root, manifest),
+    hooks: hooks.hooks,
     mcp,
     lsp,
     installScripts: await readInstallScripts(reader, root),
+    ...(hooks.modules.length > 0 ? { modules: hooks.modules } : {}),
   };
 }
 

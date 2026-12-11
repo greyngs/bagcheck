@@ -103,6 +103,13 @@ sum it up.
    user must add it first. Plugins whose names say the stack (and `-lsp`) rank first. `/bagcheck:suggest` judges
    the word matches and runs `fit`.
 
+Found by running on real plugins (ECC, the official marketplace): hooks and scripts that read
+`process.env.CLAUDE_PLUGIN_ROOT` without `$` are refused like `${CLAUDE_PLUGIN_ROOT}`; a hooks file's `modules`
+(app code the desktop app runs) is listed by inspect and refused by take; take refuses files whose names differ
+only in case or accents (one file on macOS); long hook commands are printed whole only once in the plan. Hook
+events and keys bagcheck does not know (`UserPromptExpansion`, `asyncRewake`, `holdsTools`) are refused, not
+guessed.
+
 ## Rules that must not break
 
 1. **Read only.** Never install, start a server, run a hook or an install script. Writing to the user's config

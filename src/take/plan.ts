@@ -299,6 +299,9 @@ async function planHooks(input: PieceInput, spec: PieceSpec): Promise<{ planned:
   const { reader, base, scope } = input;
   const withHooksDeclared = input.plugins.filter((p) => (spec.plugin === null || p.name === spec.plugin) && p.hooks.length > 0);
   const plugin = withHooksDeclared[0];
+  const withModules = input.plugins.find((p) => (spec.plugin === null || p.name === spec.plugin) && (p.modules ?? []).length > 0);
+  // App code modules run inside the desktop app with its own API: copying them is not something bagcheck can check.
+  if (withModules !== undefined && (plugin === undefined || plugin === withModules)) throw new Refused(`plugin ${withModules.name} has app code (hooks modules), which bagcheck does not take; install the plugin instead`);
   if (plugin === undefined) throw new Refused(spec.plugin === null ? 'no plugin here has hooks' : `plugin ${spec.plugin} has no hooks`);
   if (withHooksDeclared.length > 1) throw new Refused(`several plugins have hooks (${withHooksDeclared.map((p) => p.name).join(', ')}); write plugin/hooks`);
   const settings = path.join(base, SETTINGS_FILE[scope]);
@@ -393,6 +396,8 @@ async function planPiece(input: PieceInput, spec: PieceSpec & { kind: FileKind }
   };
 }
 
+const folded = (file: string): string => file.normalize('NFC').toLowerCase();
+
 /** What taking the pieces would write, without writing anything. */
 export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
   const inspection = await inspectPath(opts.candidate);
@@ -417,8 +422,13 @@ export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
         continue;
       }
       const { planned, contents: bytes } = spec.kind === 'hooks' ? await planHooks(input, spec) : await planPiece(input, { ...spec, kind: spec.kind });
-      const clash = pieces.find((p) => p.target === planned.target);
+      const clash = pieces.find((p) => folded(p.target) === folded(planned.target));
       if (clash !== undefined) throw new Refused(`it would go to the same place as ${clash.spec}`);
+      // On a case-insensitive disk (macOS, Windows) such names are one file: the second write would fail.
+      const mine = planned.files.map((f) => folded(f.to));
+      if (new Set(mine).size !== mine.length) throw new Refused('two of its files have names that differ only in case or accents');
+      const near = pieces.find((p) => p.files.some((f) => mine.includes(folded(f.to))));
+      if (near !== undefined) throw new Refused(`a file of it has the name of one of ${near.spec}, but for case or accents`);
       pieces.push(planned);
       bytes.forEach((value, key) => contents.set(key, value));
     } catch (err) {

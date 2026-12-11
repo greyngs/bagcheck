@@ -53,7 +53,7 @@ function contents(cost: PluginCost, plugin: PluginInspection): string[] {
   const present = rows.filter(([, count]) => count > 0);
   const lines = [
     `Every turn (estimate): ~${num(cost.tokensPerTurn)} tokens before you type`,
-    ...(present.length > 0 ? present.map((r) => row(...r)) : ['  Nothing Claude Code loads: no skills, commands, subagents, hooks or servers.']),
+    ...(present.length > 0 ? present.map((r) => row(...r)) : [(plugin.modules ?? []).length > 0 ? '  Nothing in the model\'s context: its code runs in the app (below).' : '  Nothing Claude Code loads: no skills, commands, subagents, hooks or servers.']),
   ];
   if (cost.hooks.useModel > 0) lines.push(`  ${plural(cost.hooks.useModel, 'hook')} ask a model when they run, which spends tokens then.`);
   if (cost.rulesIfCopied.count > 0) {
@@ -62,6 +62,7 @@ function contents(cost: PluginCost, plugin: PluginInspection): string[] {
     );
   }
   if (plugin.installScripts.length > 0) lines.push(`Install scripts (listed, not run): ${plugin.installScripts.map(clean).join(', ')}`);
+  if ((plugin.modules ?? []).length > 0) lines.push(`App code (hooks modules; the desktop app runs them as you, with no further prompt; listed, not run): ${(plugin.modules ?? []).map(clean).join(', ')}`);
   return lines;
 }
 

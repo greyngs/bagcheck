@@ -75,6 +75,8 @@ export interface PluginInspection {
   lsp: ServerSummary[];
   /** Install scripts found next to the plugin. They are listed, never run. */
   installScripts: string[];
+  /** Code modules a hooks file names (`"modules": [...]`): the desktop app runs them as the user. Listed, never run. */
+  modules?: string[];
 }
 
 export interface RemotePlugin {
