@@ -158,7 +158,7 @@ describe('startProposal', () => {
 
 describe('start command', () => {
   test('parses a folder, stacks and options, and refuses unknown stacks', () => {
-    expect(parseStartArgs(['app', '--stack', 'TypeScript', '--stack', 'nextjs', '--json'])).toEqual({ target: 'app', stacks: ['typescript', 'nextjs'], projects: null, json: true, from: null, pieces: [], instructions: null, undo: false, apply: null });
+    expect(parseStartArgs(['app', '--stack', 'TypeScript', '--stack', 'nextjs', '--json'])).toEqual({ target: 'app', stacks: ['typescript', 'nextjs'], projects: null, json: true, from: null, pieces: [], instructions: null, undo: false, apply: null, html: false, out: null });
     expect(parseStartArgs(['app', '--stack', 'cobol'])).toMatchObject({ error: expect.stringMatching(/Not a stack/) });
     expect(parseStartArgs([])).toMatchObject({ error: expect.stringMatching(/Name the new project/) });
     expect(parseStartArgs(['a', 'b'])).toMatchObject({ error: 'start takes one folder.' });

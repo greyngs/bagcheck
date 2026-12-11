@@ -121,6 +121,11 @@ sum it up.
    may remove `<project>/.claude/CLAUDE.md` only for an `instructions` entry. `/bagcheck:start` reads each piece
    before proposing it (a sibling may be a cloned repository), adds conventions from siblings' CLAUDE.md files to
    the draft with the user's yes, keeps the kit to about five pieces, and leaves plugin installs to the user.
+   `start --html` (`src/report/start-html.ts`) shows the proposal as a leaflet page with the same rules as phase 3's
+   (no script, a CSP, `esc()`): global, this folder (its pieces and the plugins `installed_plugins.json` lists for it
+   with a `project` or `local` scope, `fit/plugins.ts` `readInstallScopes`) and proposed. Each suggested plugin carries
+   a scope hint (`scopeFor`): `user` only when every project of the user, at least three with the new one, is about its
+   stacks; the install command is printed with `--scope`.
    `bagcheck corrections` (`src/start/corrections.ts`) is the first command that reads the text of the user's own
    messages: only those typed right after the user stopped Claude or refused a tool (the reason typed with a
    refusal counts), or that open with a correction cue; never tool results, pasted blocks, messages over 4000

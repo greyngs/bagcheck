@@ -214,6 +214,7 @@ repository are fetched only on install, so bagcheck says it has not read them.
 node src/cli.ts start ~/code/new-app --stack nextjs --stack typescript    # what it could start with
 node src/cli.ts start ~/code/new-app --piece agent:db-reviewer --claude-md  # the plan for that kit
 node src/cli.ts start ~/code/new-app --undo                               # remove the last kit
+node src/cli.ts start ~/code/new-app --html                               # the same proposal as a page: global vs project
 ```
 
 A new project needs little: a short CLAUDE.md that says how to build and test it, and the few pieces that earn
@@ -223,7 +224,12 @@ project; plugins of the official marketplace for its stacks; and the commands it
 CLAUDE.md built from them. Choose pieces with `--piece` and the CLAUDE.md with `--claude-md` (or your edited copy
 with `--claude-md-from <file>`): the plan shows every file, the CLAUDE.md in full, and a fingerprint. `--apply`
 writes it into the project's `.claude` as one kit, never overwriting anything (a project that has a CLAUDE.md
-gets none), and `--undo` removes it while it is still as written. Plugins are printed for you to install.
+gets none), and `--undo` removes it while it is still as written. Plugins are printed for you to install, each with
+the scope bagcheck would install it at: globally (`--scope user`) only when every one of your projects, at least
+three counting this one, is about its stacks, and for this project (`--scope project`) otherwise, so it does not
+load, and cost tokens, in projects that have no use for it. `--html` writes all of this as one leaflet page: what is
+global, what this folder already holds (including plugins installed for it alone) and what is proposed, as
+columns and as the folders Claude Code reads. It is only a hint: the match is by words.
 
 ```bash
 node src/cli.ts corrections                    # what you keep telling Claude, from your sessions

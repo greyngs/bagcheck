@@ -3,6 +3,7 @@ import { errorCode } from '../inspect/fs-safe.ts';
 import { within } from '../review/by-project.ts';
 import path from 'node:path';
 import { STACKS, type Stack } from '../fit/keywords.ts';
+import { readInstallScopes } from '../fit/plugins.ts';
 import { readProjectScope } from '../fit/setup.ts';
 import { detectStacks, withImplied } from '../fit/stacks.ts';
 import type { FitOptions } from '../fit/types.ts';
@@ -15,6 +16,8 @@ import type { FileKind } from '../take/types.ts';
 /** Most pieces of each list; a kit is meant to be small, and Claude picks from these. */
 const MAX_PIECES = 40;
 const MAX_PLUGINS = 10;
+/** Fewest projects, the new one included, before a plugin is suggested for every project: less is too thin to say. */
+const MIN_PROJECTS_FOR_USER_SCOPE = 3;
 
 export interface StartOptions extends FitOptions {
   /** The new project's folder; it may be empty. */
@@ -63,6 +66,20 @@ export interface HavePiece {
   usedInSiblings: string[];
 }
 
+/** A plugin installed for the new project alone: in the project scope (shared) or the local one (only the user). */
+export interface TargetPlugin {
+  key: string;
+  scope: 'project' | 'local';
+}
+
+/** A marketplace plugin, with the scope bagcheck would install it at and why. Judge it: it is a hint. */
+export interface StartPlugin extends Suggestion {
+  scope: 'user' | 'project';
+  scopeWhy: string;
+  /** `install` with the scope given. */
+  installAt: string;
+}
+
 export interface StartReport {
   target: {
     path: string;
@@ -78,6 +95,8 @@ export interface StartReport {
     claudeMdDraft: string | null;
     /** Pieces already in its .claude, as `kind:name`. */
     own: string[];
+    /** Plugins installed for this folder alone (project or local scope). */
+    plugins: TargetPlugin[];
   };
   window: ReviewWindow;
   siblings: Sibling[];
@@ -86,7 +105,7 @@ export interface StartReport {
   /** User-scope pieces and plugins already on everywhere that are about the new project's stacks, or no stack. */
   have: HavePiece[];
   /** Marketplace plugins for its stacks the user does not have; null when the marketplace could not be read. */
-  plugins: Suggestion[] | null;
+  plugins: StartPlugin[] | null;
   warnings: string[];
 }
 
@@ -160,6 +179,34 @@ function havePieces(items: readonly ReviewItem[], siblings: readonly Sibling[], 
     .sort((a, b) => about(b, target) - about(a, target) || (b.uses ?? -1) - (a.uses ?? -1) || a.name.localeCompare(b.name));
 }
 
+const PLUGIN_SCOPES: ReadonlySet<string> = new Set(['project', 'local']);
+
+/** Plugins installed for this folder alone. A path that cannot be resolved is compared as written. */
+async function targetPlugins(installs: readonly { key: string; scope: string; projectPath: string | null }[], target: string): Promise<TargetPlugin[]> {
+  const found = new Map<string, TargetPlugin>();
+  for (const install of installs) {
+    if (install.projectPath === null || !PLUGIN_SCOPES.has(install.scope)) continue;
+    const real = await realpath(install.projectPath).catch(() => path.resolve(install.projectPath ?? ''));
+    if (real === target) found.set(`${install.scope}|${install.key}`, { key: install.key, scope: install.scope === 'local' ? 'local' : 'project' });
+  }
+  return [...found.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/**
+ * The scope to install a plugin at: the user's if every project of theirs is about its stacks (it would load
+ * everywhere anyway), the project's if only some are (it would cost tokens in the others for nothing).
+ */
+function scopeFor(plugin: Suggestion, projects: readonly { stacks: readonly Stack[] }[]): Pick<StartPlugin, 'scope' | 'scopeWhy' | 'installAt'> {
+  const using = projects.filter((p) => plugin.stacks.every((s) => withImplied([...p.stacks]).includes(s))).length;
+  const everyone = projects.length >= MIN_PROJECTS_FOR_USER_SCOPE && using === projects.length;
+  const about = plugin.stacks.join(', ');
+  const scope = everyone ? 'user' : 'project';
+  const scopeWhy = everyone
+    ? `all ${projects.length} of your projects are about ${about}`
+    : `${using} of your ${projects.length} projects ${using === 1 ? 'is' : 'are'} about ${about}`;
+  return { scope, scopeWhy, installAt: `${plugin.install} --scope ${scope}` };
+}
+
 /**
  * What a new project could start with: pieces of the user's projects of the same stacks (with how much they were
  * used there), what the user scope already brings, and marketplace plugins for its stacks. Reads files only.
@@ -204,11 +251,16 @@ export async function startProposal(opts: StartOptions): Promise<StartReport> {
   if (pieces.length > MAX_PIECES) warnings.push(`${pieces.length} pieces of sibling projects fit; the ${MAX_PIECES} best are listed.`);
   if (have.length > MAX_PIECES) warnings.push(`${have.length} pieces you have already fit; the ${MAX_PIECES} best are listed.`);
 
-  let plugins: Suggestion[] | null = null;
+  const installed = await readInstallScopes(path.join(opts.home, '.claude'));
+  warnings.push(...installed.warnings);
+  const placed = await targetPlugins(installed.installs, target);
+
+  let plugins: StartPlugin[] | null = null;
   if (stacks.length > 0) {
     try {
       const found = await suggest({ ...opts, projects: [target], from: opts.from, category: null, stacks });
-      plugins = found.forStacks.slice(0, MAX_PLUGINS);
+      const known = [...review.projects.filter((p) => p.path !== target && !within(target, p.path)), { stacks }];
+      plugins = found.forStacks.slice(0, MAX_PLUGINS).map((p) => ({ ...p, ...scopeFor(p, known) }));
       // The new folder may have no marker yet; its stacks were given, so that warning says nothing new.
       warnings.push(...found.warnings.filter((w) => !w.includes('no stack marker found')));
     } catch (err) {
@@ -225,6 +277,7 @@ export async function startProposal(opts: StartOptions): Promise<StartReport> {
       commands: commands.commands,
       claudeMdDraft: hasInstructions ? null : draftClaudeMd(target, stacks, commands.commands),
       own: [...own].sort(),
+      plugins: placed,
     },
     window: review.window,
     siblings,

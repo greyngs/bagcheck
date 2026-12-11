@@ -73,8 +73,11 @@ conversation, run the same command with `--apply <fingerprint>`, using the finge
 and ask again.
 
 Plugins are not part of the kit: give the install commands for the user to run. With `--scope project`, a plugin
-is turned on in the project's `.claude/settings.json`, which is usually committed, so the team gets it too. Never
-install anything yourself.
+is turned on in the project's `.claude/settings.json`, which is usually committed, so the team gets it too. Each
+suggested plugin comes with `scope` and `scopeWhy`: a hint, global only when every project of the user is about its
+stacks. Judge it (a plugin the user wants in every project can still be global), and say which you recommend and why.
+`bagcheck start <dir> --html` writes the same proposal as a page showing what is global, what the folder holds and
+what is proposed; offer it when the user wants to see the whole picture. Never install anything yourself.
 
 ## 5. After
 

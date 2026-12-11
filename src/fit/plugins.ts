@@ -33,6 +33,33 @@ function entriesOf(plugins: Record<string, unknown>, warnings: string[]): Entry[
   return entries;
 }
 
+export interface InstallScope {
+  /** `name@marketplace`. */
+  key: string;
+  /** `user`, `project` or `local`. */
+  scope: string;
+  /** The project a `project` or `local` install belongs to. */
+  projectPath: string | null;
+}
+
+/** Where each plugin is installed, from installed_plugins.json alone: no plugin folder is opened. */
+export async function readInstallScopes(claudeDir: string): Promise<{ installs: InstallScope[]; warnings: string[] }> {
+  let pluginsReader;
+  try {
+    pluginsReader = await createReader(path.join(claudeDir, 'plugins'));
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return { installs: [], warnings: [] };
+    return { installs: [], warnings: [`Could not read ~/.claude/plugins (${errorCode(err) ?? 'error'}).`] };
+  }
+  const parsed = Installed.safeParse(await readJson(pluginsReader, 'installed_plugins.json'));
+  const warnings = [...pluginsReader.warnings];
+  if (!parsed.success) return { installs: [], warnings };
+  const installs = entriesOf(parsed.data.plugins, warnings)
+    .slice(0, MAX_INSTALLED_PLUGINS)
+    .map(({ key, scope, projectPath }) => ({ key, scope, projectPath }));
+  return { installs, warnings };
+}
+
 /**
  * Installed plugins, each inspected from its install folder. A folder outside ~/.claude/plugins/cache is
  * skipped: the list is data, and it must not send the reader anywhere else on the disk.

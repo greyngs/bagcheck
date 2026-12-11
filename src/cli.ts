@@ -8,6 +8,7 @@ import { inspectPath } from './inspect/inspect.ts';
 import { renderFit } from './report/fit-text.ts';
 import { renderFitHtml } from './report/html.ts';
 import { renderReviewHtml } from './report/review-html.ts';
+import { renderStartHtml } from './report/start-html.ts';
 import { renderReview } from './report/review-text.ts';
 import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
@@ -73,6 +74,9 @@ Usage:
   bagcheck start <dir> [--stack <name>]... [--from <marketplace folder>] [--project <dir>]... [--json]
                                        What a new project could start with: pieces of your projects of the same
                                        stacks (with their uses), what you already have, and plugins for its stacks
+  bagcheck start <dir> --html [--out <file.html>] [--stack <name>]... [--project <dir>]...
+                                       The same proposal as one page: what is global, what the folder holds, what is
+                                       proposed, and the scope to install each plugin at
   bagcheck start <dir> [--piece <kind:name>]... [--claude-md | --claude-md-from <file>] [--json] [--apply <fingerprint>]
                                        Show what copying those pieces and a new CLAUDE.md would write; with --apply,
                                        write it as one kit
@@ -629,6 +633,9 @@ export interface StartArgs {
   instructions: InstructionsChoice;
   undo: boolean;
   apply: string | null;
+  /** Write the proposal as one page. */
+  html: boolean;
+  out: string | null;
 }
 
 export function parseStartArgs(rest: readonly string[]): StartArgs | { error: string } {
@@ -640,11 +647,14 @@ export function parseStartArgs(rest: readonly string[]): StartArgs | { error: st
   let undo = false;
   let from: string | null = null;
   let apply: string | null = null;
+  let html = false;
+  let out: string | null = null;
   let instructions: InstructionsChoice = null;
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i] ?? '';
-    if (arg === '--json' || arg === '--undo' || arg === '--claude-md') {
-      if (arg === '--json') json = true;
+    if (arg === '--json' || arg === '--undo' || arg === '--claude-md' || arg === '--html') {
+      if (arg === '--html') html = true;
+      else if (arg === '--json') json = true;
       else if (arg === '--undo') undo = true;
       else if (instructions !== null) return { error: 'Give --claude-md or --claude-md-from once.' };
       else instructions = { kind: 'draft' };
@@ -655,7 +665,7 @@ export function parseStartArgs(rest: readonly string[]): StartArgs | { error: st
       target = arg;
       continue;
     }
-    if (!['--project', '--from', '--stack', '--piece', '--claude-md-from', '--apply'].includes(arg)) return { error: `Unknown option for start: ${arg}` };
+    if (!['--project', '--from', '--stack', '--piece', '--claude-md-from', '--apply', '--out'].includes(arg)) return { error: `Unknown option for start: ${arg}` };
     const value = rest[i + 1];
     if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
     i += 1;
@@ -671,6 +681,9 @@ export function parseStartArgs(rest: readonly string[]): StartArgs | { error: st
     } else if (arg === '--claude-md-from') {
       if (instructions !== null) return { error: 'Give --claude-md or --claude-md-from once.' };
       instructions = { kind: 'file', path: value };
+    } else if (arg === '--out') {
+      if (out !== null) return { error: 'Give --out once.' };
+      out = value;
     } else if (arg === '--apply') {
       if (apply !== null) return { error: 'Give --apply once.' };
       if (!FINGERPRINT.test(value)) return { error: 'The fingerprint is the 64 characters the plan printed.' };
@@ -683,7 +696,9 @@ export function parseStartArgs(rest: readonly string[]): StartArgs | { error: st
     return { error: 'start --undo removes the last kit; it takes only --json and --apply.' };
   }
   if (apply !== null && !undo && pieces.length === 0 && instructions === null) return { error: '--apply needs the --piece and --claude-md choices of the plan it applies.' };
-  return { target, stacks, projects: projects.length > 0 ? projects : null, json, from, pieces, instructions, undo, apply };
+  if (html && (json || undo || apply !== null || pieces.length > 0 || instructions !== null)) return { error: 'start --html writes the proposal as a page; it takes no --json, --piece, --claude-md, --undo or --apply.' };
+  if (out !== null && !html) return { error: '--out goes with --html; start prints text otherwise.' };
+  return { target, stacks, projects: projects.length > 0 ? projects : null, json, from, pieces, instructions, undo, apply, html, out };
 }
 
 async function runStart(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
@@ -702,6 +717,11 @@ async function runStart(rest: readonly string[], cwd: string, home: string): Pro
   } catch (err) {
     return fail(1, message(err));
   }
+  if (args.html) {
+    const written = await writeNew(args.out, cwd, 'start.html', renderStartHtml(report, new Date(), home));
+    if ('error' in written) return fail(1, written.error);
+    return { code: 0, stdout: `${written.file}\nIt lists your folders and projects: check it before you share or commit it.`, stderr: '' };
+  }
   if (args.pieces.length === 0 && args.instructions === null) return { code: 0, stdout: args.json ? safeJson(report) : renderStart(report), stderr: '' };
   let built;
   try {
@@ -714,7 +734,7 @@ async function runStart(rest: readonly string[], cwd: string, home: string): Pro
   if (args.apply === null) {
     // Plugins whose name says the stack (and language servers); the rest matched only by words, see start without --piece.
     const named = (report.plugins ?? []).filter((p) => p.named);
-    const plugins = named.length === 0 || args.json ? '' : `\n\nPlugins are not part of the kit; install the ones you want yourself:\n${named.map((p) => `  ${clean(p.install)}`).join('\n')}`;
+    const plugins = named.length === 0 || args.json ? '' : `\n\nPlugins are not part of the kit; install the ones you want yourself:\n${named.map((p) => `  ${clean(p.installAt)}`).join('\n')}`;
     return { code: 0, stdout: `${shown}${plugins}`, stderr: '' };
   }
   if (args.apply !== built.plan.fingerprint) return fail(1, 'The plan is not the one you saw: the files, the projects or the record changed. Run it again without --apply and check it.');

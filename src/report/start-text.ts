@@ -37,6 +37,9 @@ export function renderStart(report: StartReport): string {
     `Pieces of those projects that fit (${report.pieces.length}), about its stacks first:`,
     ...(report.pieces.length === 0 ? ['  None.'] : report.pieces.map(kitLine)),
     '',
+    `Plugins installed for this folder alone (${target.plugins.length}):`,
+    ...(target.plugins.length === 0 ? ['  None.'] : target.plugins.map((p) => `  ${clean(p.key)} (${p.scope} scope)`)),
+    '',
     `Already on in every project, so nothing to take (${report.have.length}):`,
     ...(report.have.length === 0 ? ['  None.'] : report.have.map(haveLine)),
     '',
@@ -44,7 +47,7 @@ export function renderStart(report: StartReport): string {
   if (report.plugins === null) lines.push('Plugins: not read (see Check).');
   else {
     lines.push(`Plugins for its stacks you do not have (${report.plugins.length}). Matched by words: judge them.`);
-    lines.push(...(report.plugins.length === 0 ? ['  None.'] : report.plugins.map((p) => `  ${clean(p.name)}: ${clean(p.description)}\n    ${clean(p.install)}`)));
+    lines.push(...(report.plugins.length === 0 ? ['  None.'] : report.plugins.map((p) => `  ${clean(p.name)}: ${clean(p.description)}\n    ${clean(p.installAt)}   (${p.scope} scope: ${clean(p.scopeWhy)})`)));
   }
   if (target.claudeMdDraft !== null) {
     lines.push('', 'A first CLAUDE.md (a draft; nothing was written):', ...target.claudeMdDraft.trimEnd().split('\n').map((l) => `  | ${clean(l)}`));
