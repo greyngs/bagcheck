@@ -73,7 +73,7 @@ function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
     plugin: p.plugin,
     version: p.version,
     license: p.license,
-    source: plan.candidate,
+    source: p.source ?? plan.candidate,
     target: p.target,
     takenAt: now.toISOString(),
     files: p.files.map((f) => ({ path: f.to, sha256: f.sha256 })),

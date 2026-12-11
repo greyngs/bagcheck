@@ -398,54 +398,133 @@ async function planPiece(input: PieceInput, spec: PieceSpec & { kind: FileKind }
 
 const folded = (file: string): string => file.normalize('NFC').toLowerCase();
 
+/** One folder pieces are taken from, and the pieces. */
+export interface KitSource {
+  candidate: string;
+  specs: readonly PieceSpec[];
+  /** The user's own files: no license to check. */
+  own?: boolean;
+}
+
+export interface KitOptions {
+  sources: readonly KitSource[];
+  scope: TakeScope;
+  /** The home folder for the user scope, the project folder for the project scope. */
+  dir: string;
+}
+
+interface Snapshot {
+  configs: Map<string, { current: ConfigState['current']; adds: number }>;
+  warnings: Set<string>;
+}
+
+function snapshot(configs: ReadonlyMap<string, ConfigState>, warnings: ReadonlySet<string>): Snapshot {
+  return { configs: new Map([...configs].map(([file, state]) => [file, { current: state.current, adds: state.adds.length }])), warnings: new Set(warnings) };
+}
+
+/** Puts the shared config states and warnings back as they were before a piece that was then refused. */
+function restore(before: Snapshot, configs: Map<string, ConfigState>, warnings: Set<string>): void {
+  for (const [file, state] of configs) {
+    const old = before.configs.get(file);
+    if (old === undefined) {
+      configs.delete(file);
+      continue;
+    }
+    state.current = old.current;
+    state.adds.length = old.adds;
+  }
+  for (const w of warnings) if (!before.warnings.has(w)) warnings.delete(w);
+}
+
+/** Most folders a kit takes from at once; each is inspected whole. */
+const MAX_KIT_SOURCES = 20;
+
 /** What taking the pieces would write, without writing anything. */
 export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
-  const inspection = await inspectPath(opts.candidate);
-  const reader = await createReader(inspection.path);
+  return buildKitPlan({ sources: [{ candidate: opts.candidate, specs: opts.specs, own: opts.own === true }], scope: opts.scope, dir: opts.dir });
+}
+
+/**
+ * One plan for pieces from several folders into one target: a single fingerprint, one record update, each
+ * config file edited once with every entry, and clashes checked across folders. `applyPlan` writes all of it or
+ * none of it.
+ */
+export async function buildKitPlan(opts: KitOptions): Promise<BuiltPlan> {
+  if (opts.sources.length === 0) throw new Error('Name at least one folder to take pieces from.');
+  if (opts.sources.length > MAX_KIT_SOURCES) throw new Error(`At most ${MAX_KIT_SOURCES} folders in one plan.`);
   const base = path.join(path.resolve(opts.dir), '.claude');
   const ledger = path.join(base, LEDGER_FILE);
-  const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, dir: path.resolve(opts.dir), own: opts.own === true, warnings: new Set(), configs: new Map() };
+  const warnings = new Set<string>();
+  const configs = new Map<string, ConfigState>();
   const contents = new Map<string, Buffer>();
   const ledgerProblem = await writeProblem(base, ledger, opts.scope === 'user');
   if (ledgerProblem !== null && !ledgerProblem.exists) throw new Error(`the record of taken pieces cannot be written: ${ledgerProblem.message}`);
   try {
     await readLedger(ledger);
   } catch (err) {
-    input.warnings.add(`The record ${ledger} cannot be read (${err instanceof Error ? err.message : 'error'}); --apply will stop until it is fixed.`);
+    warnings.add(`The record ${ledger} cannot be read (${err instanceof Error ? err.message : 'error'}); --apply will stop until it is fixed.`);
   }
   const pieces: PlannedPiece[] = [];
   const refused: Refusal[] = [];
-  for (const spec of opts.specs.filter((s, i) => opts.specs.findIndex((o) => o.text === s.text) === i)) {
-    try {
-      if (spec.kind === 'mcp') {
-        pieces.push(await planServer(input, spec));
-        continue;
+  const candidates: string[] = [];
+  const kit = opts.sources.length > 1;
+  for (const source of opts.sources) {
+    const inspection = await inspectPath(source.candidate);
+    if (candidates.includes(inspection.path)) throw new Error(`${inspection.path} is named twice; list its pieces under one folder.`);
+    candidates.push(inspection.path);
+    const reader = await createReader(inspection.path);
+    const input: PieceInput = { reader, plugins: inspection.plugins, base, scope: opts.scope, dir: path.resolve(opts.dir), own: source.own === true, warnings, configs };
+    // In a kit a spec is named with its folder, so a refusal says which one it was.
+    const label = (text: string): string => (kit ? `${inspection.path}: ${text}` : text);
+    for (const spec of source.specs.filter((s, i) => source.specs.findIndex((o) => o.text === s.text) === i)) {
+      // A refused piece must leave nothing behind: config entries and warnings it added are put back.
+      const before = snapshot(configs, warnings);
+      try {
+        if (spec.kind === 'mcp') {
+          const server = await planServer(input, spec);
+          const same = pieces.find((p) => p.server !== undefined && p.server.name === server.server?.name);
+          if (same !== undefined) throw new Refused(`a server of that name is already in this plan (${same.spec})`);
+          pieces.push({ ...server, spec: label(server.spec), ...(kit ? { source: inspection.path } : {}) });
+          continue;
+        }
+        const { planned: one, contents: bytes } = spec.kind === 'hooks' ? await planHooks(input, spec) : await planPiece(input, { ...spec, kind: spec.kind });
+        const planned: PlannedPiece = { ...one, spec: label(one.spec), ...(kit ? { source: inspection.path } : {}) };
+        const clash = pieces.find((p) => folded(p.target) === folded(planned.target));
+        if (clash !== undefined) throw new Refused(`it would go to the same place as ${clash.spec}`);
+        // On a case-insensitive disk (macOS, Windows) such names are one file: the second write would fail.
+        const mine = planned.files.map((f) => folded(f.to));
+        if (new Set(mine).size !== mine.length) throw new Refused('two of its files have names that differ only in case or accents');
+        const near = pieces.find((p) => p.files.some((f) => mine.includes(folded(f.to))));
+        if (near !== undefined) throw new Refused(`a file of it has the name of one of ${near.spec}, but for case or accents`);
+        pieces.push(planned);
+        bytes.forEach((value, key) => contents.set(key, value));
+      } catch (err) {
+        restore(before, configs, warnings);
+        if (err instanceof Refused) refused.push({ spec: label(spec.text), reason: err.message });
+        else if (errorCode(err) !== null) refused.push({ spec: label(spec.text), reason: `a file could not be read or checked (${errorCode(err)})` });
+        else throw err;
       }
-      const { planned, contents: bytes } = spec.kind === 'hooks' ? await planHooks(input, spec) : await planPiece(input, { ...spec, kind: spec.kind });
-      const clash = pieces.find((p) => folded(p.target) === folded(planned.target));
-      if (clash !== undefined) throw new Refused(`it would go to the same place as ${clash.spec}`);
-      // On a case-insensitive disk (macOS, Windows) such names are one file: the second write would fail.
-      const mine = planned.files.map((f) => folded(f.to));
-      if (new Set(mine).size !== mine.length) throw new Refused('two of its files have names that differ only in case or accents');
-      const near = pieces.find((p) => p.files.some((f) => mine.includes(folded(f.to))));
-      if (near !== undefined) throw new Refused(`a file of it has the name of one of ${near.spec}, but for case or accents`);
-      pieces.push(planned);
-      bytes.forEach((value, key) => contents.set(key, value));
-    } catch (err) {
-      if (err instanceof Refused) refused.push({ spec: spec.text, reason: err.message });
-      else if (errorCode(err) !== null) refused.push({ spec: spec.text, reason: `a file could not be read or checked (${errorCode(err)})` });
-      else throw err;
     }
+    reader.warnings.forEach((w) => warnings.add(w));
   }
-  reader.warnings.forEach((w) => input.warnings.add(w));
   const configEdits: ConfigEdit[] = [];
-  for (const state of input.configs.values()) {
+  for (const state of configs.values()) {
     if (state.adds.length === 0) continue;
     const { edit, bytes } = await configEdit(state.original, state.current, state.adds);
     configEdits.push(edit);
     contents.set(edit.file, bytes);
   }
-  const plan: Omit<TakePlan, 'fingerprint'> = { candidate: inspection.path, scope: opts.scope, base, pieces, refused, ledger, configEdits, warnings: [...input.warnings] };
+  const plan: Omit<TakePlan, 'fingerprint'> = {
+    candidate: candidates[0] ?? '',
+    ...(kit ? { sources: candidates } : {}),
+    scope: opts.scope,
+    base,
+    pieces,
+    refused,
+    ledger,
+    configEdits,
+    warnings: [...warnings],
+  };
   // The whole plan is hashed: a new file, line, power, refusal or warning gives a new fingerprint.
   return { plan: { ...plan, fingerprint: sha256(JSON.stringify(plan)) }, contents };
 }

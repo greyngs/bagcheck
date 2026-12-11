@@ -67,7 +67,7 @@ function configNote(file: string): string {
 /** The plan in words: every file that would be created and every line that would change. Nothing is written. */
 export function renderTakePlan(plan: TakePlan, withFingerprint = true): string {
   const lines = [
-    `Plan to take pieces from ${clean(plan.candidate)}`,
+    ...(plan.sources === undefined ? [`Plan to take pieces from ${clean(plan.candidate)}`] : ['Plan to take pieces from these folders, all or none:', ...plan.sources.map((s) => `  - ${clean(s)}`)]),
     `Into: ${clean(plan.base)} (${plan.scope === 'user' ? 'every project' : 'this project only'})`,
     plan.configEdits.length > 0
       ? 'Nothing has been written. Files are only created; a config file only gains entries, after a copy of it is kept.'

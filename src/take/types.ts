@@ -40,6 +40,8 @@ export interface PlannedPiece {
   plugin: string;
   version: string | null;
   license: string | null;
+  /** The folder it is taken from (the candidate, or one of a kit's folders). */
+  source?: string;
   /** From a bundle made by `pack`: its files carry no license to state. */
   own?: boolean;
   /** The folder (skills) or file the piece becomes. */
@@ -106,7 +108,10 @@ export interface Refusal {
 export type TakeScope = 'user' | 'project';
 
 export interface TakePlan {
+  /** The folder pieces are taken from; a kit's first folder. */
   candidate: string;
+  /** A kit's folders, when it takes from more than one. */
+  sources?: string[];
   scope: TakeScope;
   /** `~/.claude` or `<project>/.claude`. */
   base: string;
