@@ -1,0 +1,46 @@
+import path from 'node:path';
+import type { HavePiece, KitPiece, StartReport } from '../start/start.ts';
+import { clean, plural } from './text.ts';
+
+const name = (p: string): string => clean(path.basename(p));
+const tokens = (n: number | null): string => (n === null ? '' : `, ~${n} tokens/turn`);
+const stacks = (s: readonly string[]): string => (s.length === 0 ? 'no stack' : s.join(', '));
+
+function kitLine(p: KitPiece): string {
+  const uses = p.uses === null ? 'not counted' : plural(p.uses, 'use');
+  const also = p.alsoIn.length === 0 ? '' : `; also in ${p.alsoIn.map(name).join(', ')}`;
+  return `  ${p.kind} ${clean(p.name)} from ${name(p.project)} (${stacks(p.stacks)}): ${uses} there${tokens(p.tokensPerTurn)}${also}`;
+}
+
+function haveLine(p: HavePiece): string {
+  const uses = p.uses === null ? 'not counted' : plural(p.uses, 'use');
+  const where = p.usedInSiblings.length === 0 ? '' : ` (in ${p.usedInSiblings.map(name).join(', ')})`;
+  return `  ${p.kind} ${clean(p.name)} (${stacks(p.stacks)}): ${uses}${where}${tokens(p.tokensPerTurn)}`;
+}
+
+/** What a new project could start with, in words. Nothing is written. */
+export function renderStart(report: StartReport): string {
+  const { target } = report;
+  const lines = [
+    `Starting kit for ${clean(target.path)}`,
+    `Stacks: ${stacks(target.stacks)}${target.declared.length > 0 ? ` (given: ${target.declared.join(', ')})` : ''}. CLAUDE.md: ${target.hasInstructions ? 'yes' : 'none yet'}.`,
+    `Read from ${plural(report.window.sessions, 'session')} Claude Code keeps. Nothing was written. Token counts are estimates.`,
+    '',
+    `Your projects of the same stacks (${report.siblings.length}):`,
+    ...(report.siblings.length === 0 ? ['  None.'] : report.siblings.map((s) => `  ${name(s.path)}: shares ${s.shared.join(', ')}`)),
+    '',
+    `Pieces of those projects that fit (${report.pieces.length}), about its stacks first:`,
+    ...(report.pieces.length === 0 ? ['  None.'] : report.pieces.map(kitLine)),
+    '',
+    `Already on in every project, so nothing to take (${report.have.length}):`,
+    ...(report.have.length === 0 ? ['  None.'] : report.have.map(haveLine)),
+    '',
+  ];
+  if (report.plugins === null) lines.push('Plugins: not read (see Check).');
+  else {
+    lines.push(`Plugins for its stacks you do not have (${report.plugins.length}). Matched by words: judge them.`);
+    lines.push(...(report.plugins.length === 0 ? ['  None.'] : report.plugins.map((p) => `  ${clean(p.name)}: ${clean(p.description)}\n    ${clean(p.install)}`)));
+  }
+  if (report.warnings.length > 0) lines.push('', 'Check', ...report.warnings.map((w) => `  - ${clean(w)}`));
+  return lines.join('\n');
+}

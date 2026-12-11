@@ -79,6 +79,8 @@ export interface SuggestOptions extends FitOptions {
   /** A marketplace folder; the official marketplace's copy by default. */
   from: string | null;
   category: string | null;
+  /** Stacks to suggest for instead of those of the user's projects (a new project's). */
+  stacks?: readonly Stack[];
 }
 
 const text = (value: unknown, max: number): string => {
@@ -135,7 +137,7 @@ export async function suggest(opts: SuggestOptions): Promise<SuggestReport> {
   const { projects, warnings } = await gatherProjects(opts, null, claudeJson.projectPaths, claudeJson.projectMcp);
   // Installed, or switched on in a settings file (a plugin whose install folder is gone still counts).
   const have = new Set([...setup.plugins.map((p) => p.key), ...setup.user.enabledPlugins, ...projects.flatMap((p) => p.setup.enabledPlugins)]);
-  const stacks = [...new Set(projects.flatMap((p) => p.stacks))].sort();
+  const stacks = [...new Set(opts.stacks ?? projects.flatMap((p) => p.stacks))].sort();
   const wanted = opts.category?.toLowerCase() ?? null;
 
   const forStacks: Suggestion[] = [];

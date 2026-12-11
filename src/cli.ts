@@ -13,6 +13,8 @@ import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
 import { renderRules } from './report/rules-text.ts';
 import { renderSuggest } from './report/suggest-text.ts';
+import { parseStack, startProposal } from './start/start.ts';
+import { renderStart } from './report/start-text.ts';
 import { suggest } from './suggest/suggest.ts';
 import { CHECKS } from './rules/checks.ts';
 import { writeDraft } from './rules/draft.ts';
@@ -27,6 +29,7 @@ import { setupFile } from './review/setup-json.ts';
 import { applyPlan } from './take/apply.ts';
 import { buildPlan, parseSpec } from './take/plan.ts';
 import type { PieceSpec } from './take/types.ts';
+import { STACKS, type Stack } from './fit/keywords.ts';
 import { applyUndo, buildUndo } from './take/undo.ts';
 import { clean, plural, renderInspection, safeJson } from './report/text.ts';
 
@@ -64,6 +67,9 @@ Usage:
                                        Write a hook for those checks as a plugin folder, to take with --piece hooks
   bagcheck suggest [--from <marketplace folder>] [--category <name>] [--project <dir>]... [--json]
                                        Plugins of the official marketplace (Claude Code's copy) for your stacks
+  bagcheck start <dir> [--stack <name>]... [--from <marketplace folder>] [--project <dir>]... [--json]
+                                       What a new project could start with: pieces of your projects of the same
+                                       stacks (with their uses), what you already have, and plugins for its stacks
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
@@ -601,6 +607,50 @@ async function runSuggest(rest: readonly string[], cwd: string, home: string): P
   }
 }
 
+export function parseStartArgs(rest: readonly string[]): { target: string; stacks: Stack[]; projects: string[] | null; json: boolean; from: string | null } | { error: string } {
+  const projects: string[] = [];
+  const stacks: Stack[] = [];
+  let target: string | null = null;
+  let json = false;
+  let from: string | null = null;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? '';
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (!arg.startsWith('--')) {
+      if (target !== null) return { error: 'start takes one folder.' };
+      target = arg;
+      continue;
+    }
+    if (!['--project', '--from', '--stack'].includes(arg)) return { error: `Unknown option for start: ${arg}` };
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
+    i += 1;
+    if (arg === '--project') projects.push(value);
+    else if (arg === '--stack') {
+      const stack = parseStack(value);
+      if (stack === null) return { error: `Not a stack bagcheck knows: ${value.slice(0, 40)}. Known: ${STACKS.join(', ')}.` };
+      stacks.push(stack);
+    } else if (from !== null) return { error: 'Give --from once.' };
+    else from = value;
+  }
+  if (target === null) return { error: 'Name the new project\'s folder: bagcheck start <dir>.' };
+  return { target, stacks, projects: projects.length > 0 ? projects : null, json, from };
+}
+
+async function runStart(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseStartArgs(rest);
+  if ('error' in args) return fail(2, args.error);
+  try {
+    const report = await startProposal({ home, cwd, target: args.target, stacks: args.stacks, projects: args.projects, from: args.from });
+    return { code: 0, stdout: args.json ? safeJson(report) : renderStart(report), stderr: '' };
+  } catch (err) {
+    return fail(1, message(err));
+  }
+}
+
 export async function run(args: readonly string[], cwd: string, home = homedir()): Promise<CliResult> {
   const [command, ...rest] = args;
   if (command === undefined || command === 'help' || command === '--help') return { code: 0, stdout: USAGE, stderr: '' };
@@ -613,6 +663,7 @@ export async function run(args: readonly string[], cwd: string, home = homedir()
   if (command === 'unpack') return runUnpack(rest, cwd, home);
   if (command === 'rules') return runRules(rest, cwd, home);
   if (command === 'suggest') return runSuggest(rest, cwd, home);
+  if (command === 'start') return runStart(rest, cwd, home);
   if (command === 'review' || command === 'plan') return runReview(rest, cwd, home, command);
   return fail(2, `Unknown command: ${command}\n\n${USAGE}`);
 }
