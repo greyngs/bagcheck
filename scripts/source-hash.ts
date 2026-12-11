@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-/** First line of `dist/bagcheck.mjs`, naming the sources it was built from. */
+/** First line of `plugin/dist/bagcheck.mjs`, naming the sources it was built from. */
 export const STAMP_PREFIX = '// bagcheck built from sources ';
 
 /**
- * sha256 of every file under `src/` plus `package-lock.json`, in a fixed order. `dist/` is committed so a git install
+ * sha256 of every file under `src/` plus `package-lock.json`, in a fixed order. `plugin/dist/` is committed so a git install
  * needs no build; this hash lets a test refuse a bundle older than its sources.
  */
 export async function sourceHash(root: string): Promise<string> {

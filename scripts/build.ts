@@ -7,7 +7,7 @@ const stamp = `${STAMP_PREFIX}${await sourceHash(root)}`;
 
 await build({
   entryPoints: [path.join(root, 'src/cli.ts')],
-  outfile: path.join(root, 'dist/bagcheck.mjs'),
+  outfile: path.join(root, 'plugin/dist/bagcheck.mjs'),
   bundle: true,
   minify: true,
   platform: 'node',

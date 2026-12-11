@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "bagcheck",
-      "source": "./",
+      "source": "./plugin",
       "description": "Check a Claude Code plugin before you install it, take only the pieces you want, and review the setup you already have."
     }
   ]

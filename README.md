@@ -232,16 +232,17 @@ claude plugin install bagcheck@bagcheck
 Or load a local copy for one session:
 
 ```bash
-claude --plugin-dir ~/path/to/bagcheck
+claude --plugin-dir ~/path/to/bagcheck/plugin
 ```
 
 Then, in a session: `/bagcheck:check ~/.claude/plugins/marketplaces/<name>`, `/bagcheck:review`,
 `/bagcheck:rules` or `/bagcheck:suggest`. The skill runs
-`dist/bagcheck.mjs`, one bundled file that needs only Node 24 or later.
+`dist/bagcheck.mjs`, one bundled file that needs only Node 24 or later. The plugin lives in `plugin/`, apart from
+the sources, so installing it copies only the skills and that file (no `node_modules`, no `src/`).
 
 ## Development
 
-Node 24 or later runs the TypeScript sources directly. The plugin runs `dist/bagcheck.mjs` instead, because a
+Node 24 or later runs the TypeScript sources directly. The plugin runs `plugin/dist/bagcheck.mjs` instead, because a
 git install has no `node_modules`; that file is committed, and a test fails when it was not built from the
 current `src/` and `package-lock.json`.
 
@@ -249,11 +250,12 @@ current `src/` and `package-lock.json`.
 npm install
 npm run typecheck
 npm test
-npm run build      # dist/bagcheck.mjs, the file the skills run; rebuild and commit it after changing src/
+npm run build      # plugin/dist/bagcheck.mjs, the file the skills run; rebuild and commit it after changing src/
 ```
 
 esbuild's install script is not needed: npm already installs its binary for your platform.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). The plugin's bundled file includes zod and yaml, whose licenses are in
+[plugin/LICENSE](plugin/LICENSE).

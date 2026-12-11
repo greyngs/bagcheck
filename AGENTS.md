@@ -22,11 +22,14 @@ sum it up.
 2. **Fit with you** (first version): read the user's setup and project stacks; flag overlaps, clashes with
    their rules, and pieces that do not apply. `src/fit/`, `src/report/fit-text.ts`. Projects come from Claude
    Code's history, not from a folder layout. Rule clashes are evidence only (lines on the same topic); the
-   `/bagcheck:check` skill (`skills/check/SKILL.md`, plugin manifest in `.claude-plugin/`) has Claude judge
-   them and recommend. The skill runs `dist/bagcheck.mjs` (`npm run build`, esbuild), because a git install has no `node_modules`;
+   `/bagcheck:check` skill (`plugin/skills/check/SKILL.md`, manifest in `plugin/.claude-plugin/`) has Claude judge
+   them and recommend. The skill runs `plugin/dist/bagcheck.mjs` (`npm run build`, esbuild), because a git install has no `node_modules`;
    rebuild it after any change in `src/`. It is the one build output committed, by the owner's choice: its first
    line holds a hash of `src/` and `package-lock.json` (`scripts/source-hash.ts`), and `test/dist.test.ts` fails
-   when it is stale. The marketplace is `.claude-plugin/marketplace.json`, with the plugin at the repo root.
+   when it is stale. The marketplace is `.claude-plugin/marketplace.json`; its plugin is `plugin/`, apart from the
+   sources: Claude Code installs npm packages for a plugin whose root has `package.json` and a lockfile, and copies
+   only the plugin folder, so keeping them apart makes an install ~800 KB instead of 90 MB of dev tools.
+   `plugin/LICENSE` carries the licenses of the packages the bundle includes (zod, yaml); update it if that changes.
 3. **HTML view** (first version): `bagcheck view` writes the fit as one page, styled as a medicine package
    leaflet (`src/report/html.ts`, `html-style.ts`, `turn-map.ts`; product notes in PRODUCT.md). No script; a
    CSP pins the one style block by hash and blocks the network. Every read value goes through `esc()`.
