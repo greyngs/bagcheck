@@ -54,6 +54,8 @@ describe('startProposal', () => {
     expect(report.plugins?.map((p) => p.name)).toEqual(['typescript-lsp']);
     expect(report.target).toMatchObject({ stacks: ['javascript', 'typescript'], declared: ['typescript'], hasInstructions: false, own: [] });
     expect(report.warnings.join('\n')).not.toContain('no stack marker');
+    expect(report.target.claudeMdDraft).toContain('## Commands');
+    expect(report.siblings[0]?.instructions).toEqual([]);
   });
 
   test('leaves out pieces the new project already has, and reads stacks from its files', async () => {
@@ -65,6 +67,18 @@ describe('startProposal', () => {
     expect(report.pieces.map((p) => p.spec)).toEqual(['agent:typescript-helper']);
     expect(report.target.hasInstructions).toBe(true);
     expect(report.target.own).toEqual(['command:release']);
+    expect(report.target.claudeMdDraft).toBeNull();
+  });
+
+  test('takes a linked CLAUDE.md as present, and lists the CLAUDE.md files of siblings', async () => {
+    const { web, cli, home, target } = await setup();
+    await writeFile(path.join(web, 'CLAUDE.md'), '# Web\n');
+    await symlink(path.join(web, 'CLAUDE.md'), path.join(target, 'CLAUDE.md'));
+
+    const report = await startProposal({ home, cwd: home, target, stacks: ['typescript'], projects: [web, cli], from: null });
+
+    expect(report.target.claudeMdDraft).toBeNull();
+    expect(report.siblings[0]?.instructions).toEqual([path.join(await realpath(web), 'CLAUDE.md')]);
   });
 
   test('says when it has no stack to match, and offers nothing stack-bound', async () => {

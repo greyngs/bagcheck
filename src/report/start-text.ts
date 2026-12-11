@@ -27,7 +27,12 @@ export function renderStart(report: StartReport): string {
     `Read from ${plural(report.window.sessions, 'session')} Claude Code keeps. Nothing was written. Token counts are estimates.`,
     '',
     `Your projects of the same stacks (${report.siblings.length}):`,
-    ...(report.siblings.length === 0 ? ['  None.'] : report.siblings.map((s) => `  ${name(s.path)}: shares ${s.shared.join(', ')}`)),
+    ...(report.siblings.length === 0
+      ? ['  None.']
+      : report.siblings.map((s) => `  ${name(s.path)}: shares ${s.shared.join(', ')}${s.instructions.length === 0 ? '' : `; has ${s.instructions.map((f) => clean(path.relative(s.path, f))).join(', ')}`}`)),
+    '',
+    `Commands its files show (${target.commands.length}):`,
+    ...(target.commands.length === 0 ? ['  None yet.'] : target.commands.map((c) => `  ${c.purpose}: ${clean(c.command)} (from ${clean(c.from)})`)),
     '',
     `Pieces of those projects that fit (${report.pieces.length}), about its stacks first:`,
     ...(report.pieces.length === 0 ? ['  None.'] : report.pieces.map(kitLine)),
@@ -40,6 +45,9 @@ export function renderStart(report: StartReport): string {
   else {
     lines.push(`Plugins for its stacks you do not have (${report.plugins.length}). Matched by words: judge them.`);
     lines.push(...(report.plugins.length === 0 ? ['  None.'] : report.plugins.map((p) => `  ${clean(p.name)}: ${clean(p.description)}\n    ${clean(p.install)}`)));
+  }
+  if (target.claudeMdDraft !== null) {
+    lines.push('', 'A first CLAUDE.md (a draft; nothing was written):', ...target.claudeMdDraft.trimEnd().split('\n').map((l) => `  | ${clean(l)}`));
   }
   if (report.warnings.length > 0) lines.push('', 'Check', ...report.warnings.map((w) => `  - ${clean(w)}`));
   return lines.join('\n');

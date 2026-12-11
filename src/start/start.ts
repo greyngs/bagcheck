@@ -9,6 +9,7 @@ import type { FitOptions } from '../fit/types.ts';
 import { reviewSetup } from '../review/review.ts';
 import type { ReviewItem, ReviewWindow } from '../review/types.ts';
 import { suggest, type Suggestion } from '../suggest/suggest.ts';
+import { detectCommands, draftClaudeMd, type DetectedCommand } from './claude-md.ts';
 import type { FileKind } from '../take/types.ts';
 
 /** Most pieces of each list; a kit is meant to be small, and Claude picks from these. */
@@ -30,6 +31,8 @@ export interface Sibling {
   stacks: Stack[];
   /** The stacks it shares with the new project. */
   shared: Stack[];
+  /** Its CLAUDE.md files, for Claude to borrow conventions from with the user's yes. */
+  instructions: string[];
 }
 
 /** A piece in a sibling project's `.claude` that the new project could take. */
@@ -69,6 +72,10 @@ export interface StartReport {
     declared: Stack[];
     /** Whether it has a CLAUDE.md (in its root or in .claude). */
     hasInstructions: boolean;
+    /** Commands its files show (install, build, test, lint…). */
+    commands: DetectedCommand[];
+    /** A first CLAUDE.md from its stacks and commands; null when it has one. */
+    claudeMdDraft: string | null;
     /** Pieces already in its .claude, as `kind:name`. */
     own: string[];
   };
@@ -86,16 +93,22 @@ export interface StartReport {
 const FILE_KINDS: ReadonlySet<string> = new Set<FileKind>(['skill', 'command', 'agent', 'rule']);
 const isFileKind = (kind: string): kind is FileKind => FILE_KINDS.has(kind);
 
-/** Whether the folder has a CLAUDE.md of its own (a regular file, not a link). */
-async function hasClaudeMd(dir: string, warnings: string[]): Promise<boolean> {
-  for (const file of ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')]) {
+/**
+ * The folder's own CLAUDE.md files, in its root or in .claude. Only regular files are listed for reading; with
+ * `anyKind`, a link or folder of that name counts too (it is taken, so no new CLAUDE.md can go there).
+ */
+async function claudeMdFiles(dir: string, warnings: string[], anyKind = false): Promise<string[]> {
+  const found: string[] = [];
+  for (const file of ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')].map((f) => path.join(dir, f))) {
     try {
-      if ((await lstat(path.join(dir, file))).isFile()) return true;
+      const info = await lstat(file);
+      if (info.isFile() || anyKind) found.push(file);
+      else warnings.push(`${file} is not a regular file; it was not read.`);
     } catch (err) {
-      if (errorCode(err) !== 'ENOENT') warnings.push(`${path.join(dir, file)} could not be checked (${errorCode(err) ?? 'error'}).`);
+      if (errorCode(err) !== 'ENOENT') warnings.push(`${file} could not be checked (${errorCode(err) ?? 'error'}).`);
     }
   }
-  return false;
+  return found;
 }
 
 /** Parses a stack name given by the user. */
@@ -174,11 +187,16 @@ export async function startProposal(opts: StartOptions): Promise<StartReport> {
   for (const p of review.projects.filter((p) => p.path !== target && within(target, p.path))) {
     warnings.push(`${p.path} holds this folder: its .claude already applies here, so its pieces are not offered.`);
   }
-  const siblings = review.projects
+  const matching = review.projects
     .filter((p) => !within(target, p.path))
     .map((p) => ({ path: p.path, stacks: p.stacks, shared: withImplied(p.stacks).filter((s) => targetSet.has(s)) }))
     .filter((p) => p.shared.length > 0)
     .sort((a, b) => b.shared.length - a.shared.length || a.path.localeCompare(b.path));
+  const siblings: Sibling[] = [];
+  for (const p of matching) siblings.push({ ...p, instructions: await claudeMdFiles(p.path, warnings) });
+  const commands = await detectCommands(target);
+  warnings.push(...commands.warnings);
+  const hasInstructions = (await claudeMdFiles(target, warnings, true)).length > 0;
 
   if (stacks.length === 0) warnings.push('No stack found in the folder and none given: name them with --stack to match projects and plugins.');
   const pieces = kitPieces(review.items, siblings, targetSet, own);
@@ -199,7 +217,15 @@ export async function startProposal(opts: StartOptions): Promise<StartReport> {
   }
 
   return {
-    target: { path: target, stacks, declared: [...new Set(opts.stacks)].sort(), hasInstructions: await hasClaudeMd(target, warnings), own: [...own].sort() },
+    target: {
+      path: target,
+      stacks,
+      declared: [...new Set(opts.stacks)].sort(),
+      hasInstructions,
+      commands: commands.commands,
+      claudeMdDraft: hasInstructions ? null : draftClaudeMd(target, stacks, commands.commands),
+      own: [...own].sort(),
+    },
     window: review.window,
     siblings,
     pieces: pieces.slice(0, MAX_PIECES),
