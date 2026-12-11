@@ -12,6 +12,8 @@ import { renderReview } from './report/review-text.ts';
 import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
 import { renderRules } from './report/rules-text.ts';
+import { renderSuggest } from './report/suggest-text.ts';
+import { suggest } from './suggest/suggest.ts';
 import { CHECKS } from './rules/checks.ts';
 import { writeDraft } from './rules/draft.ts';
 import { findRules } from './rules/find.ts';
@@ -60,6 +62,8 @@ Usage:
                                        Find rules of yours that a hook could enforce before a tool runs
   bagcheck rules --draft <check>... [--project <dir>]... [--out <new folder>]
                                        Write a hook for those checks as a plugin folder, to take with --piece hooks
+  bagcheck suggest [--from <marketplace folder>] [--category <name>] [--project <dir>]... [--json]
+                                       Plugins of the official marketplace (Claude Code's copy) for your stacks
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
@@ -562,6 +566,41 @@ async function runRules(rest: readonly string[], cwd: string, home: string): Pro
   }
 }
 
+export function parseSuggestArgs(rest: readonly string[]): { projects: string[] | null; json: boolean; from: string | null; category: string | null } | { error: string } {
+  const projects: string[] = [];
+  let json = false;
+  let from: string | null = null;
+  let category: string | null = null;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] ?? '';
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (!['--project', '--from', '--category'].includes(arg)) return { error: arg.startsWith('--') ? `Unknown option for suggest: ${arg}` : 'suggest takes no folder; use --from for another marketplace.' };
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
+    i += 1;
+    if (arg === '--project') projects.push(value);
+    else if ((arg === '--from' ? from : category) !== null) return { error: `Give ${arg} once.` };
+    else if (arg === '--from') from = value;
+    else category = value;
+  }
+  return { projects: projects.length > 0 ? projects : null, json, from, category };
+}
+
+async function runSuggest(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
+  const args = parseSuggestArgs(rest);
+  if ('error' in args) return fail(2, args.error);
+  try {
+    const report = await suggest({ home, cwd, projects: args.projects, from: args.from, category: args.category });
+    return { code: 0, stdout: args.json ? safeJson(report) : renderSuggest(report), stderr: '' };
+  } catch (err) {
+    const hint = args.from === null && errorCode(err) === 'ENOENT' ? '\nClaude Code has no copy of the official marketplace; add it with: claude plugin marketplace add anthropics/claude-plugins-official' : '';
+    return fail(1, `Could not read the marketplace: ${message(err)}${hint}`);
+  }
+}
+
 export async function run(args: readonly string[], cwd: string, home = homedir()): Promise<CliResult> {
   const [command, ...rest] = args;
   if (command === undefined || command === 'help' || command === '--help') return { code: 0, stdout: USAGE, stderr: '' };
@@ -573,6 +612,7 @@ export async function run(args: readonly string[], cwd: string, home = homedir()
   if (command === 'pack') return runPack(rest, cwd, home);
   if (command === 'unpack') return runUnpack(rest, cwd, home);
   if (command === 'rules') return runRules(rest, cwd, home);
+  if (command === 'suggest') return runSuggest(rest, cwd, home);
   if (command === 'review' || command === 'plan') return runReview(rest, cwd, home, command);
   return fail(2, `Unknown command: ${command}\n\n${USAGE}`);
 }

@@ -191,15 +191,30 @@ writes a folder with one `PreToolUse` hook built only from bagcheck's fixed chec
 only quoted as the reason): it asks you, or stops the call, and lets everything else through. It is added with
 `take`, so you see the plan and the settings entry first, and `take --undo --piece rule-guards/hooks` removes it.
 
+## Find plugins for your projects
+
+```bash
+node src/cli.ts suggest                         # plugins of the official marketplace for your stacks
+node src/cli.ts suggest --category security     # the ones about no stack in particular, by category
+```
+
+`suggest` reads the copy of the official marketplace that Claude Code keeps on your computer
+(`~/.claude/plugins/marketplaces/claude-plugins-official`, refreshed with `claude plugin marketplace update`);
+`--from <folder>` reads another one. It fetches nothing. It leaves out the plugins you have and the ones about
+stacks your projects do not use, and lists the rest that mention your stacks, with the projects they fit, the
+install command, and `bagcheck fit <folder>` for those whose files are in the copy. Plugins kept in another
+repository are fetched only on install, so bagcheck says it has not read them.
+
 ## Inside Claude Code
 
-The folder is also a Claude Code plugin with four skills. `/bagcheck:check` runs `fit --json`, reads the
+The folder is also a Claude Code plugin with five skills. `/bagcheck:check` runs `fit --json`, reads the
 result as data, judges which rule topics are real clashes, and recommends: install all of it, take some
 pieces, or skip it. It never installs or changes anything. `/bagcheck:take` shows the plan for the pieces you
 choose and applies it only after your yes. `/bagcheck:review` runs `review --json`, checks what word matching
 gets wrong, and recommends what to move, what to drop and which duplicates to resolve; after your yes it moves
 the pieces you agree to with `bagcheck move`. `/bagcheck:rules` finds rules a hook could enforce, says which
-ones really should be, and adds the hook for those after your yes.
+ones really should be, and adds the hook for those after your yes. `/bagcheck:suggest` finds plugins for your
+stacks, checks the ones worth a look with `fit`, and recommends a few.
 
 Install it from its marketplace, in a Claude Code session:
 

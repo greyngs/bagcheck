@@ -92,6 +92,16 @@ sum it up.
    The guard is a guard rail, not a boundary: patterns are bounded and text over 64 KB gets `ask`, so no input
    can time it out; `deny` wins over `ask`; a call it cannot parse goes through. Only the user's own rule lines
    are quoted as reasons (cleaned of control and bidi characters); a project's, which may be cloned, never are.
+7. **Suggest** (first version): `bagcheck suggest` (`src/suggest/`) reads the marketplace copy Claude Code keeps
+   (`~/.claude/plugins/marketplaces/claude-plugins-official`, or `--from`) and lists plugins the user does not have
+   (installed or switched on) whose descriptions mention the stacks of their projects; plugins about other stacks
+   only are left out, the rest are counted by category. The CLI stays offline: refreshing the copy is a command
+   for the user. Names that could be read as options are skipped, local folders must stay inside the copy, and
+   only plain https or GitHub sources are shown. A folder is offered to `fit` only as `fitCommand`, quoted, and
+   only when its path has no quote or shell character. The install command uses the name Claude Code registered
+   for the marketplace (from `known_marketplaces.json`), never one the manifest claims; `added: false` says the
+   user must add it first. Plugins whose names say the stack (and `-lsp`) rank first. `/bagcheck:suggest` judges
+   the word matches and runs `fit`.
 
 ## Rules that must not break
 
