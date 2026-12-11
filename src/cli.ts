@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fitCandidate } from './fit/fit.ts';
@@ -13,6 +13,7 @@ import { renderMovePlan, renderMoveUndoPlan } from './report/move-text.ts';
 import { renderPacked, renderUnpackPlan } from './report/pack-text.ts';
 import { renderRules } from './report/rules-text.ts';
 import { renderSuggest } from './report/suggest-text.ts';
+import { buildStartKit, type InstructionsChoice } from './start/kit.ts';
 import { parseStack, startProposal } from './start/start.ts';
 import { renderStart } from './report/start-text.ts';
 import { suggest } from './suggest/suggest.ts';
@@ -30,7 +31,7 @@ import { applyPlan } from './take/apply.ts';
 import { buildPlan, parseSpec } from './take/plan.ts';
 import type { PieceSpec } from './take/types.ts';
 import { STACKS, type Stack } from './fit/keywords.ts';
-import { applyUndo, buildUndo } from './take/undo.ts';
+import { applyUndo, buildUndo, type BuiltUndo } from './take/undo.ts';
 import { clean, plural, renderInspection, safeJson } from './report/text.ts';
 
 const USAGE = `bagcheck: inspect a Claude Code plugin before you install it
@@ -70,11 +71,16 @@ Usage:
   bagcheck start <dir> [--stack <name>]... [--from <marketplace folder>] [--project <dir>]... [--json]
                                        What a new project could start with: pieces of your projects of the same
                                        stacks (with their uses), what you already have, and plugins for its stacks
+  bagcheck start <dir> [--piece <kind:name>]... [--claude-md | --claude-md-from <file>] [--json] [--apply <fingerprint>]
+                                       Show what copying those pieces and a new CLAUDE.md would write; with --apply,
+                                       write it as one kit
+  bagcheck start <dir> --undo [--json] [--apply <fingerprint>]
+                                       Show what removing the last kit would remove; with --apply, remove it
   bagcheck help
 
 Nothing is installed, started or run. <folder> is read as untrusted data. Only take --apply writes
 into your setup (or, with --undo, removes what it took and is still as it wrote it), and move --apply sets pieces
-aside and copies them, never deleting; both do only what their plan showed; unpack --apply writes a bundle's pieces the same way take does. view,
+aside and copies them, never deleting; both do only what their plan showed; unpack --apply and start --apply write the same way take does. view,
 review --html, plan, pack and rules --draft write new files of their own.
 fit, view, review and plan find your projects in Claude Code's history unless --project is given.
 review and plan count uses from the sessions Claude Code keeps: names and counts only, never the text.`;
@@ -316,10 +322,10 @@ export function parseTakeArgs(rest: readonly string[]): TakeArgs | { error: stri
   return { target: targets[0] ?? null, undo, specs, to, json, apply };
 }
 
-async function runUndo(args: TakeArgs, scope: 'user' | 'project', dir: string): Promise<CliResult> {
+async function runUndo(args: Pick<TakeArgs, 'json' | 'apply'>, plan: () => Promise<BuiltUndo>): Promise<CliResult> {
   let built;
   try {
-    built = await buildUndo({ specs: args.specs, scope, dir });
+    built = await plan();
   } catch (err) {
     return fail(1, `Could not plan: ${message(err)}`);
   }
@@ -347,7 +353,7 @@ async function runTake(rest: readonly string[], cwd: string, home: string): Prom
   const dir = scope === 'user' ? home : path.resolve(cwd, args.to);
   const mustExist = scope === 'user' ? path.join(home, '.claude') : dir;
   if (!(await isDirectory(mustExist))) return fail(1, `Not a folder: ${mustExist}`);
-  if (args.target === null) return runUndo(args, scope, dir);
+  if (args.target === null) return runUndo(args, () => buildUndo({ specs: args.specs, scope, dir }));
   const candidate = path.resolve(cwd, args.target);
   if (!(await isDirectory(candidate))) return fail(1, `Not a folder: ${candidate}`);
   let built;
@@ -607,16 +613,36 @@ async function runSuggest(rest: readonly string[], cwd: string, home: string): P
   }
 }
 
-export function parseStartArgs(rest: readonly string[]): { target: string; stacks: Stack[]; projects: string[] | null; json: boolean; from: string | null } | { error: string } {
+export interface StartArgs {
+  target: string;
+  stacks: Stack[];
+  projects: string[] | null;
+  json: boolean;
+  from: string | null;
+  /** Pieces of the proposal to take, as `kind:name`. */
+  pieces: string[];
+  instructions: InstructionsChoice;
+  undo: boolean;
+  apply: string | null;
+}
+
+export function parseStartArgs(rest: readonly string[]): StartArgs | { error: string } {
   const projects: string[] = [];
   const stacks: Stack[] = [];
+  const pieces: string[] = [];
   let target: string | null = null;
   let json = false;
+  let undo = false;
   let from: string | null = null;
+  let apply: string | null = null;
+  let instructions: InstructionsChoice = null;
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i] ?? '';
-    if (arg === '--json') {
-      json = true;
+    if (arg === '--json' || arg === '--undo' || arg === '--claude-md') {
+      if (arg === '--json') json = true;
+      else if (arg === '--undo') undo = true;
+      else if (instructions !== null) return { error: 'Give --claude-md or --claude-md-from once.' };
+      else instructions = { kind: 'draft' };
       continue;
     }
     if (!arg.startsWith('--')) {
@@ -624,7 +650,7 @@ export function parseStartArgs(rest: readonly string[]): { target: string; stack
       target = arg;
       continue;
     }
-    if (!['--project', '--from', '--stack'].includes(arg)) return { error: `Unknown option for start: ${arg}` };
+    if (!['--project', '--from', '--stack', '--piece', '--claude-md-from', '--apply'].includes(arg)) return { error: `Unknown option for start: ${arg}` };
     const value = rest[i + 1];
     if (value === undefined || value.startsWith('--')) return { error: `${arg} needs a value.` };
     i += 1;
@@ -633,21 +659,67 @@ export function parseStartArgs(rest: readonly string[]): { target: string; stack
       const stack = parseStack(value);
       if (stack === null) return { error: `Not a stack bagcheck knows: ${value.slice(0, 40)}. Known: ${STACKS.join(', ')}.` };
       stacks.push(stack);
+    } else if (arg === '--piece') {
+      const spec = parseSpec(value);
+      if ('error' in spec || spec.plugin !== null || spec.kind === 'mcp' || spec.kind === 'hooks') return { error: `start takes skill, command, agent or rule pieces as kind:name: ${value.slice(0, 80)}` };
+      pieces.push(spec.text);
+    } else if (arg === '--claude-md-from') {
+      if (instructions !== null) return { error: 'Give --claude-md or --claude-md-from once.' };
+      instructions = { kind: 'file', path: value };
+    } else if (arg === '--apply') {
+      if (apply !== null) return { error: 'Give --apply once.' };
+      if (!FINGERPRINT.test(value)) return { error: 'The fingerprint is the 64 characters the plan printed.' };
+      apply = value;
     } else if (from !== null) return { error: 'Give --from once.' };
     else from = value;
   }
   if (target === null) return { error: 'Name the new project\'s folder: bagcheck start <dir>.' };
-  return { target, stacks, projects: projects.length > 0 ? projects : null, json, from };
+  if (undo && (pieces.length > 0 || instructions !== null || stacks.length > 0 || projects.length > 0 || from !== null)) {
+    return { error: 'start --undo removes the last kit; it takes only --json and --apply.' };
+  }
+  if (apply !== null && !undo && pieces.length === 0 && instructions === null) return { error: '--apply needs the --piece and --claude-md choices of the plan it applies.' };
+  return { target, stacks, projects: projects.length > 0 ? projects : null, json, from, pieces, instructions, undo, apply };
 }
 
 async function runStart(rest: readonly string[], cwd: string, home: string): Promise<CliResult> {
   const args = parseStartArgs(rest);
   if ('error' in args) return fail(2, args.error);
+  if (args.undo) {
+    const given = path.resolve(cwd, args.target);
+    if (!(await isDirectory(given))) return fail(1, `Not a folder: ${given}`);
+    // start records the kit under the folder's real path, so the undo must look there.
+    const dir = await realpath(given);
+    return runUndo(args, () => buildUndo({ specs: [], scope: 'project', dir, lastKit: true }));
+  }
+  let report;
   try {
-    const report = await startProposal({ home, cwd, target: args.target, stacks: args.stacks, projects: args.projects, from: args.from });
-    return { code: 0, stdout: args.json ? safeJson(report) : renderStart(report), stderr: '' };
+    report = await startProposal({ home, cwd, target: args.target, stacks: args.stacks, projects: args.projects, from: args.from });
   } catch (err) {
     return fail(1, message(err));
+  }
+  if (args.pieces.length === 0 && args.instructions === null) return { code: 0, stdout: args.json ? safeJson(report) : renderStart(report), stderr: '' };
+  let built;
+  try {
+    const instructions = args.instructions?.kind === 'file' ? { kind: 'file' as const, path: path.resolve(cwd, args.instructions.path) } : args.instructions;
+    built = await buildStartKit(report, args.pieces, instructions);
+  } catch (err) {
+    return fail(1, `Could not plan: ${message(err)}`);
+  }
+  const shown = args.json ? safeJson(built.plan) : renderTakePlan(built.plan);
+  if (args.apply === null) {
+    // Plugins whose name says the stack (and language servers); the rest matched only by words, see start without --piece.
+    const named = (report.plugins ?? []).filter((p) => p.named);
+    const plugins = named.length === 0 || args.json ? '' : `\n\nPlugins are not part of the kit; install the ones you want yourself:\n${named.map((p) => `  ${clean(p.install)}`).join('\n')}`;
+    return { code: 0, stdout: `${shown}${plugins}`, stderr: '' };
+  }
+  if (args.apply !== built.plan.fingerprint) return fail(1, 'The plan is not the one you saw: the files, the projects or the record changed. Run it again without --apply and check it.');
+  if (built.plan.pieces.length === 0) return fail(1, 'Nothing to write: every piece was refused.');
+  try {
+    const { created } = await applyPlan(built, new Date());
+    const skipped = built.plan.refused.length > 0 ? ` ${built.plan.refused.length} not taken, as the plan said.` : '';
+    return { code: 0, stdout: `Wrote ${plural(created.length, 'file')} and updated ${clean(built.plan.ledger)}.${skipped} bagcheck start ${args.target} --undo removes them.`, stderr: '' };
+  } catch (err) {
+    return fail(1, `Nothing was written: ${message(err)}`);
   }
 }
 

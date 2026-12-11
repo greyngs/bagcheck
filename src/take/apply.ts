@@ -11,7 +11,7 @@ const LEDGER_MAX_BYTES = 5_000_000;
 const SCRIPT_MODE = 0o755;
 
 const LedgerEntry = z.object({
-  kind: z.enum(['skill', 'command', 'agent', 'rule', 'mcp', 'hooks']),
+  kind: z.enum(['skill', 'command', 'agent', 'rule', 'mcp', 'hooks', 'instructions']),
   name: z.string(),
   plugin: z.string(),
   version: z.string().nullable(),
@@ -19,6 +19,8 @@ const LedgerEntry = z.object({
   source: z.string(),
   target: z.string(),
   takenAt: z.string(),
+  /** Pieces applied together by `start` share this mark (when they were applied). */
+  kit: z.string().optional(),
   files: z.array(z.object({ path: z.string(), sha256: z.string() })),
   /** For an MCP server: the config file it was added to, the entry's hash, and the copy of the file before. */
   server: z.object({ file: z.string(), name: z.string(), sha256: z.string(), backup: z.string().nullable() }).optional(),
@@ -76,6 +78,7 @@ function entriesOf({ plan }: BuiltPlan, now: Date): Ledger['pieces'] {
     source: p.source ?? plan.candidate,
     target: p.target,
     takenAt: now.toISOString(),
+    ...(plan.kit === true ? { kit: now.toISOString() } : {}),
     files: p.files.map((f) => ({ path: f.to, sha256: f.sha256 })),
     ...(p.server === undefined || p.server.file === null ? {} : { server: { file: p.server.file, name: p.server.name, sha256: entryHash(p.server.config), backup: backupOf(p.server.file) } }),
     ...(p.hooks === undefined

@@ -73,3 +73,6 @@ export async function makeDirs(base: string, dir: string, created: string[]): Pr
     }
   }
 }
+
+/** A kit's CLAUDE.md, inside the project's `.claude`. */
+export const INSTRUCTIONS_FILE = 'CLAUDE.md';

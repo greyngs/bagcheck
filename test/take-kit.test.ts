@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { renderTakePlan } from '../src/report/take-text.ts';
 import { applyPlan } from '../src/take/apply.ts';
 import { buildKitPlan, parseSpec } from '../src/take/plan.ts';
+import { removalProblem } from '../src/take/undo.ts';
 import type { PieceSpec } from '../src/take/types.ts';
 import { json, makeTree, skill } from './helpers.ts';
 
@@ -99,5 +100,27 @@ describe('take: a kit from several folders', () => {
     const dir = await makeTree({});
     await expect(buildKitPlan({ sources: [{ candidate: a, specs: [spec('skill:notes')] }, { candidate: a, specs: [spec('mcp:docs')] }], scope: 'project', dir })).rejects.toThrow(/named twice/);
     await expect(buildKitPlan({ sources: [], scope: 'project', dir })).rejects.toThrow(/at least one folder/);
+  });
+});
+
+describe('take: a kit CLAUDE.md', () => {
+  test('lets a record remove only <project>/.claude/CLAUDE.md as a kit\'s CLAUDE.md, and only in a project', async () => {
+    const project = await makeTree({ '.claude/CLAUDE.md': '# x\n', '.claude/settings.json': '{}' });
+    const base = path.join(project, '.claude');
+
+    expect(await removalProblem(base, path.join(base, 'CLAUDE.md'), 'project', 'instructions')).toBeNull();
+    expect(await removalProblem(base, path.join(base, 'CLAUDE.md'), 'user', 'instructions')).toMatch(/not a piece file/);
+    expect(await removalProblem(base, path.join(base, 'settings.json'), 'project', 'instructions')).toMatch(/not a piece file/);
+    expect(await removalProblem(base, path.join(base, 'CLAUDE.md'), 'project', 'skill')).toMatch(/not a piece file/);
+    expect(await removalProblem(base, path.join(project, 'CLAUDE.md'), 'project', 'instructions')).toMatch(/not a piece file/);
+  });
+
+  test('plans a CLAUDE.md only for a project, never a key or an empty one', async () => {
+    const dir = await makeTree({});
+    await expect(buildKitPlan({ sources: [], scope: 'user', dir, instructions: '# x\n' })).rejects.toThrow(/only planned for a project/);
+    const keyed = await buildKitPlan({ sources: [], scope: 'project', dir, instructions: '# x\nAPI_KEY=sk-live-abcdefghijklmnopqrstuvwx\n' });
+    const empty = await buildKitPlan({ sources: [], scope: 'project', dir, instructions: '' });
+    expect(keyed.plan.refused[0]?.reason).toMatch(/key or token/);
+    expect(empty.plan.refused[0]?.reason).toMatch(/empty/);
   });
 });

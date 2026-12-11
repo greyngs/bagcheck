@@ -1,6 +1,7 @@
 /** Pieces copied as files. */
 export type FileKind = 'skill' | 'command' | 'agent' | 'rule';
-export type TakeKind = FileKind | 'mcp' | 'hooks';
+/** `instructions` is a kit's CLAUDE.md: planned by `start`, never named on the command line. */
+export type TakeKind = FileKind | 'mcp' | 'hooks' | 'instructions';
 export const TAKE_KINDS: readonly TakeKind[] = ['skill', 'command', 'agent', 'rule', 'mcp', 'hooks'];
 
 /** A piece asked for on the command line: `[plugin/]kind:name`, or `[plugin/]hooks` for all of a plugin's hooks. */
@@ -57,6 +58,8 @@ export interface PlannedPiece {
   server?: PlannedServer;
   /** For a plugin's hooks: the groups added to a settings file. */
   hooks?: PlannedHooks;
+  /** For a kit's CLAUDE.md: its whole text, shown before it is written. */
+  text?: string;
 }
 
 /** One matcher group under a hook event, exactly as it would be written. */
@@ -112,6 +115,8 @@ export interface TakePlan {
   candidate: string;
   /** A kit's folders, when it takes from more than one. */
   sources?: string[];
+  /** Planned by `start`: the record marks its pieces as one kit, so `start --undo` removes them together. */
+  kit?: boolean;
   scope: TakeScope;
   /** `~/.claude` or `<project>/.claude`. */
   base: string;

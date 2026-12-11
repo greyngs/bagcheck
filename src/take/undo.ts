@@ -6,7 +6,7 @@ import { isRecord } from '../inspect/manifest.ts';
 import { entryHash, readLedger, writeLedger, type Ledger, type LedgerEntry } from './apply.ts';
 import { configEdit, configProblem, readConfig, type ConfigFile } from './config.ts';
 import { MAX_PIECE_BYTES, Refused, sha256 } from './source.ts';
-import { isInside, LEDGER_FILE, makeDirs, SETTINGS_FILE, writeProblem } from './target.ts';
+import { INSTRUCTIONS_FILE, isInside, LEDGER_FILE, makeDirs, SETTINGS_FILE, writeProblem } from './target.ts';
 import type { ConfigEdit, PieceSpec, Refusal, TakeScope } from './types.ts';
 import { editConfig, READ_FLAGS, removeCreated, restore, rollbackError, type Created, type Replaced } from './write.ts';
 
@@ -14,6 +14,9 @@ import { editConfig, READ_FLAGS, removeCreated, restore, rollbackError, type Cre
 export const TOP_FOLDERS = new Set(['skills', 'commands', 'agents', 'rules', 'hooks']);
 /** More files than any take writes for one piece: a record listing more is not one bagcheck wrote. */
 const MAX_RECORD_FILES = 1000;
+/** More pieces than a kit proposal ever lists (40 pieces and a CLAUDE.md). */
+const MAX_KIT_ENTRIES = 50;
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 
 /** One taken piece to undo: the files to remove and the config entries to take out. */
 export interface UndoPiece {
@@ -92,10 +95,12 @@ export async function hashOf(file: string): Promise<string | null> {
  * could name anything: only a plain absolute path below one of the piece folders of the target `.claude`, with no
  * link on the way (the base itself may be a link only for the user's own `~/.claude`), is ever removed.
  */
-export async function removalProblem(base: string, file: string, scope: TakeScope): Promise<string | null> {
+export async function removalProblem(base: string, file: string, scope: TakeScope, kind?: LedgerEntry['kind']): Promise<string | null> {
   const rel = path.relative(base, file);
   const [top, ...rest] = rel.split(path.sep);
-  if (path.resolve(file) !== file || !isInside(base, file) || top === undefined || !TOP_FOLDERS.has(top) || rest.length === 0) {
+  // A kit's CLAUDE.md is the one file outside the piece folders, and only in a project.
+  const instructions = kind === 'instructions' && scope === 'project' && rel === INSTRUCTIONS_FILE;
+  if (path.resolve(file) !== file || !isInside(base, file) || (!instructions && (top === undefined || !TOP_FOLDERS.has(top) || rest.length === 0))) {
     return `the record names ${file}, which is not a piece file in ${base}; bagcheck removes nothing there`;
   }
   const problem = await writeProblem(base, file, scope === 'user');
@@ -167,7 +172,7 @@ async function planEntry(input: Input, spec: PieceSpec, entry: LedgerEntry): Pro
   const piece: UndoPiece = { spec: spec.text, kind: entry.kind, name: entry.name, plugin: entry.plugin, remove: [], gone: [], entries: [] };
   if (entry.files.length > MAX_RECORD_FILES) throw new Refused(`the record lists ${entry.files.length} files for it, more than bagcheck ever writes for one piece`);
   for (const file of entry.files) {
-    const problem = await removalProblem(input.base, file.path, input.scope);
+    const problem = await removalProblem(input.base, file.path, input.scope, entry.kind);
     if (problem !== null) throw new Refused(problem);
     if (input.claimed.has(file.path) || piece.remove.some((f) => f.path === file.path)) throw new Refused(`the record names ${file.path} twice`);
     const now = await hashOf(file.path);
@@ -211,6 +216,8 @@ export interface UndoOptions {
   scope: TakeScope;
   /** The home folder for the user scope, the project folder for the project scope. */
   dir: string;
+  /** Undo the last kit `start` applied, instead of the pieces `specs` names. */
+  lastKit?: boolean;
 }
 
 /** What undoing the pieces would remove, without removing anything. */
@@ -225,6 +232,24 @@ export async function buildUndo(opts: UndoOptions): Promise<BuiltUndo> {
   const pieces: UndoPiece[] = [];
   const refused: Refusal[] = [];
   const undone = new Set<LedgerEntry>();
+  if (opts.lastKit === true) {
+    // The record may be forged: only a mark that is a real ISO time, and a kit of plausible size, are undone.
+    const kit = ledger.pieces.map((e) => e.kit).filter((k): k is string => k !== undefined && ISO_TIME.test(k) && !Number.isNaN(Date.parse(k))).sort().at(-1);
+    if (kit === undefined) throw new Error(`No kit applied by start is in ${ledgerFile}.`);
+    const entries = ledger.pieces.filter((e) => e.kit === kit);
+    if (entries.length > MAX_KIT_ENTRIES) throw new Error(`The record marks ${entries.length} pieces as the last kit, more than start ever writes; undo them by name with take --undo.`);
+    for (const entry of entries) {
+      const spec = { plugin: entry.plugin, kind: entry.kind, name: entry.name, text: `${entry.kind}:${entry.name}` };
+      try {
+        pieces.push(await planEntry(input, spec, entry));
+        undone.add(entry);
+      } catch (err) {
+        if (err instanceof Refused) refused.push({ spec: spec.text, reason: err.message });
+        else if (errorCode(err) !== null) refused.push({ spec: spec.text, reason: `a file could not be read or checked (${errorCode(err)})` });
+        else throw err;
+      }
+    }
+  }
   for (const spec of opts.specs.filter((s, i) => opts.specs.findIndex((o) => o.text === s.text) === i)) {
     try {
       const all = ledger.pieces.filter((e) => matches(e, spec));
@@ -306,8 +331,8 @@ export async function applyUndo(built: BuiltUndo): Promise<Undone> {
   const aside = path.join(path.dirname(plan.ledger), `undo-${randomUUID()}`);
   try {
     await makeDirs(plan.base, aside, created.dirs);
-    for (const [i, file] of plan.pieces.flatMap((p) => p.remove).entries()) {
-      const problem = await removalProblem(plan.base, file.path, plan.scope);
+    for (const [i, { file, kind }] of plan.pieces.flatMap((p) => p.remove.map((file) => ({ file, kind: p.kind }))).entries()) {
+      const problem = await removalProblem(plan.base, file.path, plan.scope, kind);
       if (problem !== null) throw new Error(problem);
       if ((await hashOf(file.path)) !== file.sha256) throw new Error(`${file.path} changed since the plan; run it again without --apply and check it`);
       const to = path.join(aside, String(i));

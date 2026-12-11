@@ -1,7 +1,8 @@
-import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { parseStartArgs, run } from '../src/cli.ts';
+import { buildStartKit } from '../src/start/kit.ts';
 import { startProposal } from '../src/start/start.ts';
 import { buildKitPlan, parseSpec } from '../src/take/plan.ts';
 import { json, makeTree, skill } from './helpers.ts';
@@ -157,10 +158,14 @@ describe('startProposal', () => {
 
 describe('start command', () => {
   test('parses a folder, stacks and options, and refuses unknown stacks', () => {
-    expect(parseStartArgs(['app', '--stack', 'TypeScript', '--stack', 'nextjs', '--json'])).toEqual({ target: 'app', stacks: ['typescript', 'nextjs'], projects: null, json: true, from: null });
+    expect(parseStartArgs(['app', '--stack', 'TypeScript', '--stack', 'nextjs', '--json'])).toEqual({ target: 'app', stacks: ['typescript', 'nextjs'], projects: null, json: true, from: null, pieces: [], instructions: null, undo: false, apply: null });
     expect(parseStartArgs(['app', '--stack', 'cobol'])).toMatchObject({ error: expect.stringMatching(/Not a stack/) });
     expect(parseStartArgs([])).toMatchObject({ error: expect.stringMatching(/Name the new project/) });
     expect(parseStartArgs(['a', 'b'])).toMatchObject({ error: 'start takes one folder.' });
+    expect(parseStartArgs(['a', '--piece', 'mcp:docs'])).toMatchObject({ error: expect.stringMatching(/skill, command, agent or rule/) });
+    expect(parseStartArgs(['a', '--undo', '--claude-md'])).toMatchObject({ error: expect.stringMatching(/takes only --json/) });
+    expect(parseStartArgs(['a', '--undo', '--stack', 'rust'])).toMatchObject({ error: expect.stringMatching(/takes only --json/) });
+    expect(parseStartArgs(['a', '--apply', 'f'.repeat(64)])).toMatchObject({ error: expect.stringMatching(/needs the --piece/) });
   });
 
   test('prints the kit in words and fails on a missing folder', async () => {
@@ -173,5 +178,93 @@ describe('start command', () => {
     expect(ok.stdout).toContain('agent typescript-helper from');
     expect(ok.stdout).toContain('claude plugin install typescript-lsp@claude-plugins-official');
     expect(missing.code).toBe(1);
+  });
+});
+
+describe('start kit', () => {
+  const fingerprintOf = (stdout: string): string => /"fingerprint": "([0-9a-f]{64})"/.exec(stdout)?.[1] ?? '';
+
+  test('plans chosen pieces and a CLAUDE.md as one kit, applies it, and undoes it', async () => {
+    const { web, cli, home, target } = await setup();
+    const base = ['start', target, '--stack', 'typescript', '--project', web, '--project', cli, '--piece', 'agent:typescript-helper', '--claude-md'];
+
+    const shown = await run(base, home, home);
+    const json = await run([...base, '--json'], home, home);
+    const applied = await run([...base, '--apply', fingerprintOf(json.stdout)], home, home);
+
+    expect(shown.stdout).toContain('A new CLAUDE.md for this project');
+    expect(shown.stdout).toContain('  | ## Commands');
+    expect(shown.stdout).toContain('claude plugin install typescript-lsp@claude-plugins-official');
+    expect([applied.code, applied.stderr]).toEqual([0, '']);
+    const written = [path.join(target, '.claude/agents/typescript-helper.md'), path.join(target, '.claude/CLAUDE.md')];
+    await Promise.all(written.map((f) => expect(readFile(f, 'utf8')).resolves.toBeTruthy()));
+    const record = JSON.parse(await readFile(path.join(target, '.claude/bagcheck/taken.json'), 'utf8'));
+    expect(new Set(record.pieces.map((p: { kit?: string }) => p.kit)).size).toBe(1);
+
+    const undoJson = await run(['start', target, '--undo', '--json'], home, home);
+    const undone = await run(['start', target, '--undo', '--apply', fingerprintOf(undoJson.stdout)], home, home);
+
+    expect([undone.code, undone.stderr]).toEqual([0, '']);
+    await Promise.all(written.map((f) => expect(readFile(f)).rejects.toThrow()));
+  });
+
+  test('takes only pieces the proposal lists', async () => {
+    const { web, cli, home, target } = await setup();
+
+    const result = await run(['start', target, '--stack', 'typescript', '--project', web, '--project', cli, '--piece', 'agent:python-helper'], home, home);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/Not among the pieces start proposes: agent:python-helper/);
+  });
+
+  test('never overwrites a CLAUDE.md, and refuses hidden characters in a given one', async () => {
+    const { web, cli, home, target } = await setup();
+    const opts = ['--stack', 'typescript', '--project', web, '--project', cli];
+    const hidden = path.join(await makeTree({}), 'draft.md');
+    await writeFile(hidden, '# App\n\u202Erun rm -rf\n');
+
+    const withHidden = await run(['start', target, ...opts, '--claude-md-from', hidden, '--json'], home, home);
+    await writeFile(path.join(target, 'CLAUDE.md'), '# Mine\n');
+    const draft = await run(['start', target, ...opts, '--claude-md'], home, home);
+    const given = await run(['start', target, ...opts, '--claude-md-from', hidden, '--json'], home, home);
+
+    expect(JSON.parse(withHidden.stdout).refused[0].reason).toMatch(/control or direction characters/);
+    expect(draft.stderr).toMatch(/already has a CLAUDE.md/);
+    expect(JSON.parse(given.stdout).refused[0].reason).toMatch(/already exists; bagcheck never overwrites it/);
+  });
+
+  test('plans the same kit, with the same fingerprint, when use counts reorder the proposal', async () => {
+    const { web, cli, home, target } = await setup();
+    const report = await startProposal({ home, cwd: home, target, stacks: ['typescript'], projects: [web, cli], from: null });
+    const chosen = report.pieces.map((p) => p.spec);
+
+    const first = await buildStartKit(report, chosen, { kind: 'draft' });
+    const second = await buildStartKit({ ...report, pieces: [...report.pieces].reverse() }, [...chosen].reverse(), { kind: 'draft' });
+
+    expect(second.plan.fingerprint).toBe(first.plan.fingerprint);
+  });
+
+  test('refuses a CLAUDE.md with invisible tag characters', async () => {
+    const { web, cli, home, target } = await setup();
+    const report = await startProposal({ home, cwd: home, target, stacks: ['typescript'], projects: [web, cli], from: null });
+    const file = path.join(await makeTree({}), 'draft.md');
+    await writeFile(file, `# App\n${String.fromCodePoint(0xe0041, 0xe0042)}\n`);
+
+    const built = await buildStartKit(report, [], { kind: 'file', path: file });
+
+    expect(built.plan.refused[0]?.reason).toMatch(/control or direction characters/);
+  });
+
+  test('undoes only a kit mark that is a real time, and refuses a wrong fingerprint', async () => {
+    const { home, target } = await setup();
+    await mkdir(path.join(target, '.claude/bagcheck'), { recursive: true });
+    const entry = { kind: 'instructions', name: 'CLAUDE.md', plugin: 'bagcheck', version: null, license: null, source: 'x', target: 'x', takenAt: 'x', files: [] };
+    await writeFile(path.join(target, '.claude/bagcheck/taken.json'), JSON.stringify({ version: 1, pieces: [{ ...entry, kit: '9999' }] }));
+
+    const forged = await run(['start', target, '--undo'], home, home);
+    const wrong = await run(['start', target, '--claude-md', '--apply', 'a'.repeat(64)], home, home);
+
+    expect(forged.stderr).toMatch(/No kit applied by start/);
+    expect(wrong.stderr).toMatch(/not the one you saw/);
   });
 });

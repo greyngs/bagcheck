@@ -23,7 +23,8 @@ import { draftHooks, HOOKS_DIR, withHooks } from './hooks.ts';
 import { serverEntry, userCommand, withServer } from './mcp.ts';
 import { powersOf } from './powers.ts';
 import { filesUnder, FORBIDDEN_REF, LICENSE_FILES, licenseOf, lookup, MAX_PIECE_BYTES, MAX_PIECE_FILES, Refused, refuseSecrets, sha256, type License } from './source.ts';
-import { isInside, LEDGER_FILE, SETTINGS_FILE, writeProblem } from './target.ts';
+import { planInstructions } from './instructions.ts';
+import { INSTRUCTIONS_FILE, isInside, LEDGER_FILE, SETTINGS_FILE, writeProblem } from './target.ts';
 import { TAKE_KINDS, type BuiltPlan, type ConfigEdit, type FileKind, type PieceSpec, type PlannedFile, type PlannedPiece, type Refusal, type Rewrite, type TakePlan, type TakeScope } from './types.ts';
 
 export { MAX_PIECE_BYTES, MAX_PIECE_FILES } from './source.ts';
@@ -408,6 +409,10 @@ export interface KitSource {
 
 export interface KitOptions {
   sources: readonly KitSource[];
+  /** A CLAUDE.md to create for the project (project scope only); refused if it has one. */
+  instructions?: string;
+  /** Planned by `start`: its pieces are recorded as one kit. */
+  kit?: boolean;
   scope: TakeScope;
   /** The home folder for the user scope, the project folder for the project scope. */
   dir: string;
@@ -450,7 +455,8 @@ export async function buildPlan(opts: PlanOptions): Promise<BuiltPlan> {
  * none of it.
  */
 export async function buildKitPlan(opts: KitOptions): Promise<BuiltPlan> {
-  if (opts.sources.length === 0) throw new Error('Name at least one folder to take pieces from.');
+  if (opts.sources.length === 0 && opts.instructions === undefined) throw new Error('Name at least one folder to take pieces from.');
+  if (opts.instructions !== undefined && opts.scope !== 'project') throw new Error('A CLAUDE.md is only planned for a project.');
   if (opts.sources.length > MAX_KIT_SOURCES) throw new Error(`At most ${MAX_KIT_SOURCES} folders in one plan.`);
   const base = path.join(path.resolve(opts.dir), '.claude');
   const ledger = path.join(base, LEDGER_FILE);
@@ -487,6 +493,7 @@ export async function buildKitPlan(opts: KitOptions): Promise<BuiltPlan> {
           pieces.push({ ...server, spec: label(server.spec), ...(kit ? { source: inspection.path } : {}) });
           continue;
         }
+        if (spec.kind === 'instructions') throw new Refused('a CLAUDE.md is planned by start, not named as a piece');
         const { planned: one, contents: bytes } = spec.kind === 'hooks' ? await planHooks(input, spec) : await planPiece(input, { ...spec, kind: spec.kind });
         const planned: PlannedPiece = { ...one, spec: label(one.spec), ...(kit ? { source: inspection.path } : {}) };
         const clash = pieces.find((p) => folded(p.target) === folded(planned.target));
@@ -507,6 +514,16 @@ export async function buildKitPlan(opts: KitOptions): Promise<BuiltPlan> {
     }
     reader.warnings.forEach((w) => warnings.add(w));
   }
+  if (opts.instructions !== undefined) {
+    try {
+      const { planned, bytes } = await planInstructions(path.resolve(opts.dir), opts.instructions);
+      pieces.push(planned);
+      contents.set(planned.target, bytes);
+    } catch (err) {
+      if (err instanceof Refused) refused.push({ spec: INSTRUCTIONS_FILE, reason: err.message });
+      else throw err;
+    }
+  }
   const configEdits: ConfigEdit[] = [];
   for (const state of configs.values()) {
     if (state.adds.length === 0) continue;
@@ -517,6 +534,7 @@ export async function buildKitPlan(opts: KitOptions): Promise<BuiltPlan> {
   const plan: Omit<TakePlan, 'fingerprint'> = {
     candidate: candidates[0] ?? '',
     ...(kit ? { sources: candidates } : {}),
+    ...(opts.kit === true ? { kit: true } : {}),
     scope: opts.scope,
     base,
     pieces,
