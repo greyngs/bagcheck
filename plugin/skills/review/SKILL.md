@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review the user's own Claude Code setup - where each skill, subagent, command, rule and plugin belongs (every project, one stack's projects, or none), which were not used in recent sessions, and which repeat; then move the pieces the user agrees to, after showing the plan and getting a yes. Use when the user asks to clean up, organize or slim down their setup, what they do not use, or how to split it by project or stack.
+description: Review the user's own Claude Code setup: where each piece belongs (every project, some, none), what went unused, what repeats; then move what the user agrees to. Use to clean up, slim down or organize a setup.
 argument-hint: "[--project <folder>]..."
 ---
 

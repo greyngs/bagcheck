@@ -1,6 +1,6 @@
 ---
 name: start
-description: Set up Claude Code for a project - for a new one, a first CLAUDE.md with its build and test commands, the pieces of the user's other projects of the same stacks that were really used, and plugins for its stacks, as one small kit applied after a yes; for one with history, the corrections the user keeps making, turned into CLAUDE.md lines or hooks. Use when the user starts a project, asks how to set up Claude Code, or what their setup is missing.
+description: Set up Claude Code for a project: for a new one, a small kit (first CLAUDE.md, pieces the user's similar projects really used, plugins for its stacks); with history, the corrections the user keeps making turned into rules. Use when starting a project or asking what a setup lacks.
 argument-hint: "[project folder] [--stack <name>]..."
 ---
 

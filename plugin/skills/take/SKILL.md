@@ -1,6 +1,6 @@
 ---
 name: take
-description: Copy chosen skills, commands, subagents, rules, MCP servers or a plugin's hooks from a Claude Code plugin or marketplace into the user's setup or a project, with the files they need, after showing the exact change and getting a yes. Use when the user wants only some pieces of a plugin instead of installing all of it.
+description: Copy chosen skills, commands, subagents, rules, MCP servers or hooks from a plugin into the user's setup or a project, after showing the exact change and getting a yes. Use when the user wants only some pieces of a plugin.
 argument-hint: <plugin or marketplace folder> <[plugin/]kind:name | [plugin/]hooks>... [--to user | --to <project folder>]
 ---
 

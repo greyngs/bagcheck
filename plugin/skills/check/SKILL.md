@@ -1,6 +1,6 @@
 ---
 name: check
-description: Check a Claude Code plugin, marketplace or folder of skills before installing it - what it brings, what it costs every turn, what runs on its own, and how it fits the user's setup, rules and projects. Use when the user asks whether to install a plugin, what a plugin or marketplace contains, or how it would fit their setup.
+description: Check a Claude Code plugin, marketplace or skills folder before installing it: what it brings, its cost per turn, what runs on its own, how it fits the user's setup. Use when asked whether to install a plugin or what one contains.
 argument-hint: <plugin or marketplace folder> [--project <folder>]
 ---
 

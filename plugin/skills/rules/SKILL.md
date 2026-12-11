@@ -1,6 +1,6 @@
 ---
 name: rules
-description: Find rules in the user's CLAUDE.md files and rules folders that a hook could enforce (no git commit or push without asking, no new dependencies, no console.log, no any, never write .env), judge which ones really should be, and add a hook for those after showing the plan and getting a yes. Use when the user asks to enforce their rules, turn rules into hooks, or make Claude follow a rule it keeps breaking.
+description: Find rules in the user's CLAUDE.md files that a hook could enforce (no commit or push without asking, no new dependencies, no any…) and add a hook for the ones that should be, after a yes. Use when Claude keeps breaking a rule.
 argument-hint: "[--project <folder>]..."
 ---
 

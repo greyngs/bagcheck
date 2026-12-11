@@ -1,6 +1,6 @@
 ---
 name: suggest
-description: Suggest plugins from the official Claude Code marketplace that fit the user's projects (their stacks) and that they do not have yet, check the ones worth a look, and say which to install whole, take pieces of, or skip. Use when the user asks what plugins they should add, what is missing from their setup, or what the marketplace has for their stack.
+description: Suggest official marketplace plugins for the stacks of the user's projects that they do not have, and say which to install, take pieces of or skip. Use when asked what plugins to add or what exists for a stack.
 argument-hint: "[--category <name>] [--project <folder>]..."
 ---
 
